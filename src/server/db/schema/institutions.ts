@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
-import { boolean, index, integer, pgTable, primaryKey, real, text, uniqueIndex, date, type AnyPgColumn } from "drizzle-orm/pg-core";
+import { boolean, index, integer, jsonb, pgTable, primaryKey, real, text, uniqueIndex, date, type AnyPgColumn } from "drizzle-orm/pg-core";
 import { PAYMENT_METHOD_TYPES } from "../../../lib/institution/paymentMethods";
+import type { Accreditation } from "../../../lib/institution/accreditations";
 import { id, recordStatus, timestamps, ts } from "./_shared";
 import { files } from "./files";
 import { users } from "./identity";
@@ -27,6 +28,11 @@ export const institutions = pgTable(
       .notNull()
       .references(() => parameters.id),
     accreditationCode: text("accreditation_code").notNull(),
+    /**
+     * Its other accreditations, beyond the primary one above: another body's number, or a second number from the same
+     * body. Kept here so they are saved, and backed up, with the institution.
+     */
+    additionalAccreditations: jsonb("additional_accreditations").$type<Accreditation[]>().notNull().default([]),
     address: text("address").notNull(),
     location: text("location").notNull().default(""),
     regionId: text("region_id")
@@ -242,6 +248,13 @@ export const uploadRequirements = pgTable(
     name: text("name").notNull(),
     description: text("description").notNull().default(""),
     required: boolean("required").notNull().default(true),
+    /** The applicant uploads two files for this document: its front and its back (an ID card). */
+    bothSides: boolean("both_sides").notNull().default(false),
+    /**
+     * Requirements of one institution with the same group name are alternatives: the applicant provides any ONE of them
+     * (the A/L or the Baccalauréat). Empty for a requirement that stands on its own. Compared ignoring capitals and spacing.
+     */
+    alternativeGroup: text("alternative_group").notNull().default(""),
     /** Lower-case extensions, e.g. ["pdf", "jpg"]. */
     fileTypes: text("file_types").array().notNull(),
     maxSizeKb: integer("max_size_kb").notNull(),

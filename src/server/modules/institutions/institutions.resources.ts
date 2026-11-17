@@ -3,8 +3,9 @@ import { z } from "zod";
 import { and, asc, eq, isNotNull, isNull, ne, sql } from "drizzle-orm";
 import { BASE_CURRENCY } from "@/lib/admin/reference";
 import { FEE_CATEGORIES, FEE_TYPES } from "@/lib/institution/fees";
-import { CUSTOM_DOCUMENT_TYPE, UPLOAD_FILE_TYPES, documentTypeMaxKb, normaliseFileType, supportedFileTypes, validateRequirementLimits, type DocumentTypeOption } from "@/lib/institution/uploadRequirements";
+import { CUSTOM_DOCUMENT_TYPE, MAX_GROUP_NAME_CHARS, UPLOAD_FILE_TYPES, cleanGroupName, documentTypeMaxKb, normaliseFileType, supportedFileTypes, validateRequirementLimits, type DocumentTypeOption } from "@/lib/institution/uploadRequirements";
 import { DESCRIPTION_MAX_CHARS, MOTTO_MAX_CHARS, descriptionProblem } from "@/lib/institution/profile";
+import { MAX_ACCREDITATIONS, allAccreditations, codeKey, repeatedCodes, type Accreditation } from "@/lib/institution/accreditations";
 import { windowProblems } from "@/lib/institution/applicationWindow";
 import { PAYMENT_METHOD_DETAIL_FIELDS, PAYMENT_METHOD_TYPES, unusedDetailFields, validatePaymentMethodDetails, type PaymentMethodType } from "@/lib/institution/paymentMethods";
 import type { Executor } from "@/server/db/client";
@@ -65,6 +66,11 @@ export const institutionResource: ResourceDef<z.ZodObject> = {
     typeId: requiredText(100),
     accreditationBodyId: requiredText(100),
     accreditationCode: requiredText(100),
+    // Its other accreditations, beyond the primary one above.
+    additionalAccreditations: z
+      .array(z.object({ bodyId: requiredText(100), code: requiredText(100) }))
+      .max(MAX_ACCREDITATIONS - 1, `An institution can hold at most ${MAX_ACCREDITATIONS} accreditations.`)
+      .default([]),
     address: requiredText(300),
     location: text(200).default(""),
     regionId: requiredText(100),
@@ -104,6 +110,30 @@ export const institutionResource: ResourceDef<z.ZodObject> = {
   async check(db, next, existing) {
     await assertParam(db, "typeId", next.typeId, "institution-types");
     await assertParam(db, "accreditationBodyId", next.accreditationBodyId, "accreditation-bodies");
+
+    // The other accreditations: real accreditation bodies, no number listed twice, and no number another institution holds.
+    const asList = (r: Record<string, unknown>) => allAccreditations({ accreditationBodyId: String(r.accreditationBodyId), accreditationCode: String(r.accreditationCode), additionalAccreditations: (r.additionalAccreditations ?? []) as Accreditation[] });
+    const accreditations = asList(next);
+    for (const a of accreditations.slice(1)) await assertParam(db, "additionalAccreditations", a.bodyId, "accreditation-bodies");
+    const repeated = repeatedCodes(accreditations);
+    if (repeated.length) throw new ValidationError({ additionalAccreditations: `The accreditation number ${repeated.join(", ")} is listed more than once.` });
+    // Only when they are being set or changed, so an unrelated save is never held up by them.
+    if (!existing || JSON.stringify(accreditations) !== JSON.stringify(asList(existing))) {
+      for (const [index, a] of accreditations.entries()) {
+        const key = codeKey(a.code);
+        const [used] = await db
+          .select({ id: institutions.id })
+          .from(institutions)
+          .where(
+            and(
+              ne(institutions.id, String(next.id ?? "")),
+              sql`(lower(${institutions.accreditationCode}) = ${key} or exists (select 1 from jsonb_array_elements(${institutions.additionalAccreditations}) a where lower(a->>'code') = ${key}))`
+            )
+          )
+          .limit(1);
+        if (used) throw new ValidationError(index === 0 ? { accreditationCode: "Another institution already uses this accreditation code." } : { additionalAccreditations: `The accreditation number ${a.code} is already used by another institution.` });
+      }
+    }
     await assertParam(db, "regionId", next.regionId, "regions");
     await assertParam(db, "townId", next.townId, "towns");
     await assertParam(db, "quarterId", next.quarterId, "quarters");
@@ -463,6 +493,10 @@ export const uploadRequirementResource: ResourceDef<z.ZodObject> = {
     name: text(150).optional(),
     description: text(1000).default(""),
     required: z.boolean({ error: "Say whether the document is required or optional." }).default(true),
+    /** The applicant uploads two files: its front and its back. */
+    bothSides: z.boolean().default(false),
+    /** Requirements with the same group name are alternatives: any one will do. Empty for one that stands alone. */
+    alternativeGroup: text(MAX_GROUP_NAME_CHARS).default(""),
     fileTypes: z
       .array(z.string().trim().max(10).transform(normaliseFileType), { error: "Choose at least one file type." })
       .min(1, "Choose at least one file type.")
@@ -478,8 +512,9 @@ export const uploadRequirementResource: ResourceDef<z.ZodObject> = {
   unique: { upload_requirements_institution_type_unique: "This document is already on the list. Edit that requirement instead." },
   // "Other document" is stored as a custom requirement with no document type.
   prepare(next, existing) {
-    if (next.documentTypeId !== CUSTOM_DOCUMENT_TYPE) return existing?.custom && next.documentTypeId === null ? next : { ...next, custom: false };
-    return { ...next, documentTypeId: null, custom: true };
+    const base = next.documentTypeId !== CUSTOM_DOCUMENT_TYPE ? (existing?.custom && next.documentTypeId === null ? next : { ...next, custom: false }) : { ...next, documentTypeId: null, custom: true };
+    // A group is named once and spelled one way: stray spaces are dropped.
+    return { ...base, alternativeGroup: cleanGroupName(String(base.alternativeGroup ?? "")) };
   },
   async check(db, next, existing) {
     if (next.custom) {

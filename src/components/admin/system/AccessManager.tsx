@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import { Check, Minus } from "lucide-react";
 import { RecordManager } from "@/components/admin/RecordManager";
 import { ToneBadge } from "@/components/admin/ui";
@@ -9,6 +10,8 @@ import { accountStore, PERMISSIONS, sendAccountPasswordReset, type PlatformAccou
 import { institutionStore } from "@/lib/admin/institutions";
 import { formatDateTime } from "@/lib/utils";
 import { useT } from "@/lib/i18n/client";
+import { useAuth } from "@/context/AuthContext";
+import { TemporaryPasswordDialog } from "./TemporaryPasswordDialog";
 
 const roleOptions = ROLES.map((r) => ({ value: r, label: ROLE_LABELS[r] }));
 const isInstitutionRole = (r: Role) => r === "INSTITUTION_ADMIN" || r === "INSTITUTION_ADMISSION_USER";
@@ -22,10 +25,14 @@ const ROLE_TONE: Record<Role, "info" | "amber" | "success" | "neutral"> = {
 export function AccessManager() {
   const tr = useT();
   const institutions = institutionStore.useItems();
+  const { user } = useAuth();
+  // The account a temporary password is being set for (the dialog asks first, then shows the code once).
+  const [passwordFor, setPasswordFor] = useState<PlatformAccount | null>(null);
   const institutionName = (id: string) => institutions.find((i) => i.id === id)?.name ?? "—";
   const institutionOptions = [...institutions].sort((a, b) => a.name.localeCompare(b.name)).map((i) => ({ value: i.id, label: i.name }));
 
   return (
+    <>
     <RecordManager<PlatformAccount>
       title={tr("Access management")}
       description={tr("Every account that can sign in to the platform, the portal its role opens, and what each role is allowed to do.")}
@@ -78,9 +85,23 @@ export function AccessManager() {
       }}
       rowActions={(a, notify) =>
         a.status === "ACTIVE" && (
-          <button type="button" onClick={async () => notify((await sendAccountPasswordReset(a.id)) ?? tr("Password reset link sent to {email}.", { email: a.email }))} className="text-sm text-[var(--color-ink)] underline underline-offset-4">
-            {tr("Reset password")}
-          </button>
+          <>
+            <button
+              type="button"
+              onClick={async () => {
+                const r = await sendAccountPasswordReset(a.id);
+                notify("error" in r ? tr(r.error) : r.delivered ? tr("Password reset link sent to {email}.", { email: a.email }) : tr("No reset link reached {email}: email delivery isn't set up on this platform, or the send failed. Use Set temporary password instead.", { email: a.email }));
+              }}
+              className="text-sm text-[var(--color-ink)] underline underline-offset-4"
+            >
+              {tr("Reset password")}
+            </button>
+            {a.id !== user?.id && (
+              <button type="button" onClick={() => setPasswordFor(a)} className="text-sm text-[var(--color-ink)] underline underline-offset-4">
+                {tr("Set temporary password")}
+              </button>
+            )}
+          </>
         )
       }
       columns={[
@@ -142,5 +163,7 @@ export function AccessManager() {
         </TableFrame>
       </section>
     </RecordManager>
+    <TemporaryPasswordDialog key={passwordFor?.id ?? "none"} account={passwordFor} onClose={() => setPasswordFor(null)} />
+    </>
   );
 }

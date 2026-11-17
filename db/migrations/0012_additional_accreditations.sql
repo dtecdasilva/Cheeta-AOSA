@@ -1,0 +1,1 @@
+ALTER TABLE "institutions" ADD COLUMN "additional_accreditations" jsonb DEFAULT '[]'::jsonb NOT NULL;

@@ -5,6 +5,7 @@ import type { InstitutionDetails } from "@/lib/institutionDiscovery/data";
 import { useMoneyFormat } from "@/lib/currency/useCurrencies";
 import { useT } from "@/lib/i18n/client";
 import { InstitutionLogo } from "./InstitutionLogo";
+import { uploadUnits } from "@/lib/institution/uploadRequirements";
 
 export function InstitutionDetail({
   institution,
@@ -30,8 +31,11 @@ export function InstitutionDetail({
   const tr = useT();
   const format = useMoneyFormat();
   const { programCount, availableSpaces: spaces } = institution;
-  const required = institution.requirements.filter((r) => r.required);
-  const optional = institution.requirements.filter((r) => !r.required);
+  // A document on its own, or a group of alternatives ("A/L or Baccalauréat"); a two-sided one is flagged.
+  const units = uploadUnits(institution.requirements, []);
+  const unitName = (u: (typeof units)[number]) => (u.group ? tr("{names} (either one)", { names: u.requirements.map((r) => tr(r.name)).join(` ${tr("or")} `) }) : u.requirements[0].bothSides ? tr("{name} (front and back)", { name: tr(u.requirements[0].name) }) : tr(u.requirements[0].name));
+  const required = units.filter((u) => u.required);
+  const optional = units.filter((u) => !u.required);
 
   return (
     <div>
@@ -121,8 +125,8 @@ export function InstitutionDetail({
           <div className="mt-5">
             <p className="text-sm font-medium text-[var(--color-ink)]">{tr("Documents you will be asked for")}</p>
             <p className="mt-1 text-sm text-[var(--color-ink-soft)]">
-              {required.map((r) => r.name).join(", ") || tr("None required")}
-              {optional.length > 0 && <span className="text-[var(--color-ink-faint)]">{" "}{tr("· Optional:")}{" "}{optional.map((r) => r.name).join(", ")}</span>}
+              {required.map(unitName).join(", ") || tr("None required")}
+              {optional.length > 0 && <span className="text-[var(--color-ink-faint)]">{" "}{tr("· Optional:")}{" "}{optional.map(unitName).join(", ")}</span>}
             </p>
           </div>
         )}

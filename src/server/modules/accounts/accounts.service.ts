@@ -162,7 +162,29 @@ export async function sendPasswordReset(id: string) {
   if (user.status !== "ACTIVE") throw new ValidationError({ status: "Activate the account before resetting its password." });
   const token = await createResetToken(user.id, user.sessionVersion);
   const resetUrl = resetUrlFor(token);
-  await sendResetEmail(user, token);
+  const sent = await sendResetEmail(user, token);
   await audit(getDb(), { action: "password_reset_requested", entityType: "account", entityId: id, institutionId: user.institutionId });
-  return { ok: true, ...(env.NODE_ENV !== "production" ? { devResetUrl: resetUrl } : {}) };
+  // Said plainly, so the screen can tell an administrator when nothing was actually emailed (no provider set up, or the send failed).
+  const delivered = sent.emailStatus === "SENT" && sent.emailProvider !== "console";
+  return { ok: true, delivered, emailProvider: sent.emailProvider, ...(env.NODE_ENV !== "production" ? { devResetUrl: resetUrl } : {}) };
+}
+
+/**
+ * Sets a temporary password for an account, for an administrator to pass on when the reset link can't reach the person
+ * (no email provider, a lost mailbox). The account must then choose its own password at its next sign-in, every
+ * session it has is ended, and any reset link already sent stops working. The code is returned once and never kept.
+ */
+export async function setTemporaryPassword(id: string, actorId: string) {
+  if (id === actorId) throw new ValidationError({ status: "Use Change password to set your own password." });
+  const db = getDb();
+  const [user] = await db.select().from(users).where(eq(users.id, id)).limit(1);
+  if (!user) throw new NotFoundError("Account");
+  if (user.status !== "ACTIVE") throw new ValidationError({ status: "Activate the account before setting its password." });
+  const temporaryPassword = generateTemporaryCode();
+  await db
+    .update(users)
+    .set({ passwordHash: hashPassword(temporaryPassword), mustChangePassword: true, sessionVersion: sql`${users.sessionVersion} + 1`, failedLoginCount: 0, lockedUntil: null })
+    .where(eq(users.id, id));
+  await audit(db, { action: "password_set_by_admin", entityType: "account", entityId: id, institutionId: user.institutionId });
+  return { temporaryPassword };
 }

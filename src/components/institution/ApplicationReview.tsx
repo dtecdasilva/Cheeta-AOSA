@@ -12,6 +12,10 @@ import { useOptions } from "@/lib/institution/api";
 import { useApplicationReview, type ActionOutcome, type ReviewApplication, type ReviewDocument } from "@/lib/institution/applications";
 import { formatDate, formatDateTime } from "@/lib/utils";
 import { useT } from "@/lib/i18n/client";
+import { SIDE_LABELS } from "@/lib/institution/uploadRequirements";
+
+/** A document's name for the reviewer: "National ID card (back)" for one side of a two-sided requirement. */
+const docLabel = (d: { requirementName: string; side: "FRONT" | "BACK" | null }, tr: ReturnType<typeof useT>) => (d.side ? `${tr(d.requirementName)} (${tr(SIDE_LABELS[d.side]).toLowerCase()})` : tr(d.requirementName));
 
 /**
  * One application, reviewed by the institution it was sent to, from
@@ -124,7 +128,7 @@ export default function ApplicationReview({ id }: { id: string }) {
       </div>
 
       {app.submitted ? (
-        <DocumentsPanel app={app} reasons={reasons} onReview={(doc, body) => run(review.reviewDocument(doc.id, body), body.decision === "approve" ? `${doc.requirementName} approved.` : tr("{requirementName} rejected. The applicant has been asked to upload it again.", { requirementName: doc.requirementName }))} />
+        <DocumentsPanel app={app} reasons={reasons} onReview={(doc, body) => run(review.reviewDocument(doc.id, body), body.decision === "approve" ? `${docLabel(doc, tr)} approved.` : tr("{requirementName} rejected. The applicant has been asked to upload it again.", { requirementName: docLabel(doc, tr) }))} />
       ) : (
         <Card>
           <p className="text-sm text-[var(--color-ink-soft)]">{tr("The applicant hasn't submitted this application yet. Their details and documents appear here once they do.")}</p>
@@ -368,7 +372,7 @@ function DocumentRow({ doc, canReview, reasons, onReview }: { doc: ReviewDocumen
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
           <p className="text-sm font-medium text-[var(--color-ink)]">
-            {tr(doc.requirementName)}
+            {docLabel(doc, tr)}
             {!doc.required && <span className="font-normal text-[var(--color-ink-soft)]"> (optional)</span>}
           </p>
           <p className="mt-0.5 text-xs text-[var(--color-ink-soft)]">
@@ -382,7 +386,7 @@ function DocumentRow({ doc, canReview, reasons, onReview }: { doc: ReviewDocumen
           {doc.file && (
             <a href={doc.file.url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-[var(--color-ink)] underline underline-offset-4">
               <FileText className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden />
-              {tr("Open")}<span className="sr-only"> {tr(doc.requirementName)}</span>
+              {tr("Open")}<span className="sr-only"> {docLabel(doc, tr)}</span>
             </a>
           )}
           {canReview && !rejecting && (
@@ -390,13 +394,13 @@ function DocumentRow({ doc, canReview, reasons, onReview }: { doc: ReviewDocumen
               {doc.reviewStatus !== "APPROVED" && (
                 <button type="button" onClick={() => act({ decision: "approve" })} disabled={saving} className="inline-flex items-center gap-1 font-medium text-[var(--color-success-strong)] underline underline-offset-4">
                   <CheckCircle2 className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden />
-                  {tr("Approve")}<span className="sr-only"> {tr(doc.requirementName)}</span>
+                  {tr("Approve")}<span className="sr-only"> {docLabel(doc, tr)}</span>
                 </button>
               )}
               {doc.reviewStatus !== "REJECTED" && (
                 <button type="button" onClick={() => setRejecting(true)} className="inline-flex items-center gap-1 text-[var(--color-danger)] underline underline-offset-4">
                   <XCircle className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden />
-                  {tr("Reject")}<span className="sr-only"> {tr(doc.requirementName)}</span>
+                  {tr("Reject")}<span className="sr-only"> {docLabel(doc, tr)}</span>
                 </button>
               )}
             </>
@@ -405,7 +409,7 @@ function DocumentRow({ doc, canReview, reasons, onReview }: { doc: ReviewDocumen
       </div>
       {rejecting && (
         <div className="mt-3 max-w-xl space-y-2">
-          <SelectInput value={reasonId} onChange={(e) => (setReasonId(e.target.value), setError(null))} aria-label={tr("Reason for rejecting {requirementName}", { requirementName: doc.requirementName })}>
+          <SelectInput value={reasonId} onChange={(e) => (setReasonId(e.target.value), setError(null))} aria-label={tr("Reason for rejecting {requirementName}", { requirementName: docLabel(doc, tr) })}>
             <option value="">{tr("Choose a reason…")}</option>
             {reasons.map((r) => (
               <option key={r.id} value={r.id}>
@@ -413,7 +417,7 @@ function DocumentRow({ doc, canReview, reasons, onReview }: { doc: ReviewDocumen
               </option>
             ))}
           </SelectInput>
-          <TextArea rows={2} value={text} onChange={(e) => (setText(e.target.value), setError(null))} maxLength={500} placeholder={tr("Anything to add (optional if a reason is chosen)")} aria-label={tr("Comment on {requirementName}", { requirementName: doc.requirementName })} />
+          <TextArea rows={2} value={text} onChange={(e) => (setText(e.target.value), setError(null))} maxLength={500} placeholder={tr("Anything to add (optional if a reason is chosen)")} aria-label={tr("Comment on {requirementName}", { requirementName: docLabel(doc, tr) })} />
           {error && <FormError>{tr(error)}</FormError>}
           <div className="flex flex-wrap gap-2">
             <PrimaryButton type="button" onClick={() => act({ decision: "reject", reasonId: reasonId || undefined, reason: text.trim() || undefined })} disabled={saving}>

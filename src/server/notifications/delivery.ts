@@ -6,6 +6,7 @@ import { newId } from "@/server/db/ids";
 import { env } from "@/server/config/env";
 import { logger } from "@/server/logging/logger";
 import { sendNow, type SendNowResult } from "./engine";
+import { emailProvider } from "./providers";
 
 /**
  * Login details, email confirmation and password reset links. They go
@@ -21,6 +22,12 @@ import { sendNow, type SendNowResult } from "./engine";
 export interface DeliveryResult {
   devEmailPreview?: SendNowResult["devEmailPreview"];
   devSmsPreview?: SendNowResult["devSmsPreview"];
+}
+
+/** What became of an email, and who handled it: with the "console" provider nothing leaves the server, whatever the status says. */
+export interface EmailOutcome {
+  emailStatus: SendNowResult["email"];
+  emailProvider: string;
 }
 
 async function record(userId: string, purpose: "REGISTRATION" | "PASSWORD_RESET" | "EMAIL_VERIFICATION", destination: string, r: SendNowResult) {
@@ -51,10 +58,10 @@ export async function sendLoginCredentials(user: { id: string; email: string; fu
 }
 
 /** A link to choose a new password. */
-export async function sendPasswordReset(user: { id: string; email: string }, token: string): Promise<DeliveryResult> {
+export async function sendPasswordReset(user: { id: string; email: string }, token: string): Promise<DeliveryResult & EmailOutcome> {
   const r = await sendNow({ event: "registration.password_reset", to: { userId: user.id }, values: { "reset.url": resetUrlFor(token) } });
   await record(user.id, "PASSWORD_RESET", user.email, r);
-  return preview(r);
+  return { ...preview(r), emailStatus: r.email, emailProvider: emailProvider().name };
 }
 
 /** The email confirmation link again. */

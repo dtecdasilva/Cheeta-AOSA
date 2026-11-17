@@ -1,3 +1,4 @@
+import type { Accreditation } from "@/lib/institution/accreditations";
 import { createApiCollection } from "./store";
 import { paramId, type ParamStatus } from "./parameters";
 
@@ -15,6 +16,8 @@ export interface AdminInstitution {
   typeId: string;
   accreditationBodyId: string;
   accreditationCode: string;
+  /** Its other accreditations, beyond the primary one above (another body's number, or a second from the same body). */
+  additionalAccreditations: Accreditation[];
   name: string;
   address: string;
   /** GPS coordinates or a landmark description. */
@@ -91,6 +94,7 @@ function seedInstitutions(): AdminInstitution[] {
       typeId: paramId("institution-types", type),
       accreditationBodyId: paramId("accreditation-bodies", body),
       accreditationCode: code,
+      additionalAccreditations: [],
       address,
       location,
       regionId: paramId("regions", region),
@@ -131,6 +135,12 @@ export const institutionStore = createApiCollection<AdminInstitution>("instituti
     typeId: str(r.typeId),
     accreditationBodyId: str(r.accreditationBodyId),
     accreditationCode: str(r.accreditationCode),
+    additionalAccreditations: Array.isArray(r.additionalAccreditations)
+      ? (r.additionalAccreditations as unknown[]).flatMap((a) => {
+          const x = a as { bodyId?: unknown; code?: unknown };
+          return typeof x?.bodyId === "string" && typeof x?.code === "string" ? [{ bodyId: x.bodyId, code: x.code }] : [];
+        })
+      : [],
     name: str(r.name),
     address: str(r.address),
     location: str(r.location),

@@ -32,6 +32,8 @@ export interface DocumentView {
   id: string;
   requirementId: string | null;
   requirementName: string;
+  /** Which side of a two-sided requirement this file is; null for an ordinary one-file requirement. */
+  side: "FRONT" | "BACK" | null;
   reviewStatus: "PENDING" | "APPROVED" | "REJECTED";
   rejectionReason: string | null;
   /** A link to open the file; it expires after a few minutes, so reload the list to get a fresh one. */
@@ -171,9 +173,10 @@ export function useMyApplications() {
     /** Replaces the ranked program choices: the first is rank 1, with no gaps. */
     setChoices: (id: string, programIds: string[]) => act(`${at(id)}/choices`, json("PUT", { choices: programIds.map((programId, i) => ({ programId, rank: i + 1 })) })),
     /** Uploads a document against one of the institution's requirements, replacing an earlier upload for it. */
-    upload: (id: string, requirementId: string, file: File) => {
+    upload: (id: string, requirementId: string, file: File, side?: "FRONT" | "BACK") => {
       const form = new FormData();
       form.set("requirementId", requirementId);
+      if (side) form.set("side", side);
       form.set("file", file);
       return act(`${at(id)}/documents`, { method: "POST", body: form });
     },

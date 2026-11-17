@@ -12,6 +12,7 @@ import { useMyApplications, type MyApplication, type ReadinessCheck } from "@/li
 import { useMoneyFormat } from "@/lib/currency/useCurrencies";
 import { formatDate, formatDateTime } from "@/lib/utils";
 import { useT } from "@/lib/i18n/client";
+import { SIDE_LABELS, documentIn, slotsOf, uploadUnits } from "@/lib/institution/uploadRequirements";
 
 /**
  * Step 4 of the process: check each institution's application is
@@ -259,14 +260,25 @@ function PrintSheet({ applicantName, email, apps, money }: { applicantName: stri
             </ol>
             <p className="mt-1">{tr("Documents:")}</p>
             <ul className="ml-5 list-disc">
-              {a.requirements.map((r) => {
-                const doc = a.documents.find((d) => d.requirementId === r.id);
-                return (
-                  <li key={r.id}>
-                    {tr(r.name)}: {doc?.file ? tr("{name} (uploaded {value})", { name: tr(doc.file.name), value: formatDate(doc.uploadedAt) }) : r.required ? tr("not uploaded") : tr("not uploaded (optional)")}
-                  </li>
-                );
-              })}
+              {uploadUnits(a.requirements, a.documents).flatMap((u) =>
+                u.requirements.flatMap((r) =>
+                  slotsOf(r).map((side) => {
+                    const doc = documentIn(r, a.documents, side);
+                    return (
+                      <li key={`${r.id}:${side ?? "file"}`}>
+                        {side ? `${tr(r.name)} (${tr(SIDE_LABELS[side]).toLowerCase()})` : tr(r.name)}:{" "}
+                        {doc?.file
+                          ? tr("{name} (uploaded {value})", { name: tr(doc.file.name), value: formatDate(doc.uploadedAt) })
+                          : u.group && u.satisfied
+                            ? tr("not needed (an alternative was provided)")
+                            : u.required
+                              ? tr("not uploaded")
+                              : tr("not uploaded (optional)")}
+                      </li>
+                    );
+                  })
+                )
+              )}
             </ul>
             <p className="mt-1">{tr("Application fee:")}{" "}{paid ? tr("{value} paid {value2}, reference {reference}, bank code {bankCode}", { value: money(paid.amount, paid.currency), value2: formatDate(paid.paidAt), reference: paid.reference, bankCode: paid.bankCode }) : tr("not paid")}</p>
             {a.declarationAcceptedAt && <p className="mt-1">{tr("Declaration confirmed {value}.", { value: formatDateTime(a.declarationAcceptedAt) })}</p>}

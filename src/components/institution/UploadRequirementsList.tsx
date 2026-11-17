@@ -38,7 +38,7 @@ export default function UploadRequirementsList() {
       isEmpty={items?.length === 0}
       note={
         <p className="rounded-lg border border-[var(--color-line)] bg-[var(--color-surface)] px-4 py-3 text-sm text-[var(--color-ink-soft)]">
-          {tr("Applicants are asked for every active requirement. A required document must be uploaded before an application can be submitted; an optional one can be left out.")}
+          {tr("Applicants are asked for every active requirement. A required document must be uploaded before an application can be submitted; an optional one can be left out. Documents in the same group are alternatives: applicants provide any one of them.")}
         </p>
       }
     >
@@ -50,6 +50,8 @@ export default function UploadRequirementsList() {
             <>
               {tr("{value} · max {value2}", { value: formatFileTypes(r.fileTypes), value2: formatFileSize(r.maxSizeKb) })}
               {r.description && <span className="mt-0.5 block">{tr(r.description)}</span>}
+              {r.bothSides && <span className="mt-0.5 block">{tr("Front and back are uploaded as two files.")}</span>}
+              {r.alternativeGroup && <span className="mt-0.5 block">{tr("Applicants provide any one of the documents in the group “{group}”.", { group: r.alternativeGroup })}</span>}
               {r.custom && <span className="mt-0.5 block">{tr("Your own document (not on the platform's list)")}</span>}
               {!r.documentTypeId && !r.custom && canEdit && <span className="mt-0.5 block text-[var(--color-warning-strong)]">{tr("No document type chosen yet. Edit it to choose one.")}</span>}
             </>

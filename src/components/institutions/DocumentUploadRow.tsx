@@ -4,6 +4,7 @@ import { useRef, useState } from "react";
 import type { DocumentView, Outcome } from "@/lib/applications/api";
 import type { DocumentRequirement } from "@/lib/institutionDiscovery/data";
 import { formatDate } from "@/lib/utils";
+import { SIDE_LABELS, type DocumentSide } from "@/lib/institution/uploadRequirements";
 import { useT } from "@/lib/i18n/client";
 
 /** "PDF, JPG or PNG, up to 2 MB": what the institution accepts for a requirement. */
@@ -22,12 +23,15 @@ export function acceptedFiles(requirement: Pick<DocumentRequirement, "fileTypes"
  */
 export default function DocumentUploadRow({
   requirement,
+  side,
   document,
   canChange,
   onUpload,
   onRemove,
 }: {
   requirement: DocumentRequirement;
+  /** For a two-sided document: which side this row is for. Each side is its own file. */
+  side?: DocumentSide;
   /** The applicant's upload for this requirement, if there is one. */
   document?: DocumentView;
   /** Whether this document can be uploaded, replaced or removed now. */
@@ -65,8 +69,11 @@ export default function DocumentUploadRow({
   return (
     <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2 py-3">
       <div className="min-w-0 flex-1">
-        <div className="font-medium text-[var(--color-ink)]">{tr(requirement.name)}</div>
-        {requirement.description && <div className="text-xs text-[var(--color-ink-soft)]">{tr(requirement.description)}</div>}
+        <div className="font-medium text-[var(--color-ink)]">
+          {tr(requirement.name)}
+          {side && <span className="font-normal text-[var(--color-ink-soft)]"> — {tr(SIDE_LABELS[side])}</span>}
+        </div>
+        {requirement.description && (!side || side === "FRONT") && <div className="text-xs text-[var(--color-ink-soft)]">{tr(requirement.description)}</div>}
         <div className="mt-0.5 text-xs text-[var(--color-ink-soft)]">
           {!document && <span>{tr("Not uploaded")}</span>}
           {status === "APPROVED" && <span className="text-[var(--color-success-strong)]">{tr("Approved")}</span>}
@@ -87,7 +94,7 @@ export default function DocumentUploadRow({
       </div>
 
       <div className="flex shrink-0 items-center gap-3 text-sm">
-        <input ref={input} type="file" className="hidden" accept={requirement.fileTypes.map((t) => (t === "jpg" ? ".jpg,.jpeg" : `.${t}`)).join(",")} onChange={handleFile} aria-label={tr("File for {name}", { name: tr(requirement.name) })} />
+        <input ref={input} type="file" className="hidden" accept={requirement.fileTypes.map((t) => (t === "jpg" ? ".jpg,.jpeg" : `.${t}`)).join(",")} onChange={handleFile} aria-label={tr("File for {name}", { name: side ? `${tr(requirement.name)} (${tr(SIDE_LABELS[side]).toLowerCase()})` : tr(requirement.name) })} />
         {working ? (
           <span className="text-xs text-[var(--color-ink-soft)]">{working === "upload" ? tr("Uploading…") : tr("Removing…")}</span>
         ) : (

@@ -1,7 +1,7 @@
 import "server-only";
 import { formatAmount } from "@/lib/currency/data";
 import { assertAcceptingApplications, stateOf } from "@/server/modules/institutions/applicationWindow.service";
-import { and, asc, desc, eq, inArray, isNull } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, or } from "drizzle-orm";
 import { z } from "zod";
 import { CORRECTABLE_STATUSES, EDITABLE_STATUSES } from "@/lib/applications/statusFlow";
 import { DECLARATION_VERSION } from "@/lib/applications/declaration";
@@ -14,6 +14,7 @@ import { audit } from "@/server/audit/audit";
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "@/server/http/errors";
 import { parseWith, requiredText } from "@/server/http/validate";
 import { PAYMENT_METHOD_CHANNEL, type PaymentMethodType } from "@/lib/institution/paymentMethods";
+import { documentIn, type DocumentSide } from "@/lib/institution/uploadRequirements";
 import { getSettings } from "@/server/modules/settings/settings.service";
 import { platformMaxUploadKb } from "@/server/modules/institutions/institutions.resources";
 import { loadSnapshots, presentSnapshot, quoteRate, takeSnapshot } from "@/server/modules/reference/conversion.service";
@@ -44,9 +45,11 @@ function assertEditable(app: { status: string }, statuses: ApplicationStatus[] =
  * After submission, only documents the institution rejected can be
  * replaced; reviewed documents stay as they were.
  */
-function assertReplaceable(app: LoadedApplication, requirementId: string) {
+function assertReplaceable(app: LoadedApplication, requirementId: string, side: DocumentSide | null = null) {
   if (EDITABLE_STATUSES.includes(app.status as ApplicationStatus)) return;
-  const current = app.documents.find((d) => d.requirementId === requirementId);
+  // For a two-sided document only the file of that side counts (a file with no side is its front).
+  const requirement = app.requirements.find((r) => r.id === requirementId);
+  const current = requirement ? documentIn(requirement, app.documents, requirement.bothSides ? (side ?? "FRONT") : null) : app.documents.find((d) => d.requirementId === requirementId);
   if (current && current.reviewStatus !== "REJECTED") throw new ConflictError("This document has been reviewed and can't be changed now.");
 }
 
@@ -64,6 +67,7 @@ async function present(user: PublicUser, app: LoadedApplication) {
       id: d.id,
       requirementId: d.requirementId,
       requirementName: d.requirementName,
+      side: d.side,
       documentTypeId: d.documentTypeId,
       reviewStatus: d.reviewStatus,
       rejectionReason: d.rejectionReason,
@@ -90,7 +94,7 @@ async function present(user: PublicUser, app: LoadedApplication) {
     maxProgramChoices: await maxProgramChoicesFor(db, app.institutionId),
     choices: app.choices,
     // The size limit shown is the one the upload will be held to: the requirement's, or the platform's if that is lower.
-    requirements: app.requirements.map((r) => ({ id: r.id, documentTypeId: r.documentTypeId, name: r.name, description: r.description, required: r.required, fileTypes: r.fileTypes, maxSizeKb: Math.min(r.maxSizeKb, platformMaxUploadKb()) })),
+    requirements: app.requirements.map((r) => ({ id: r.id, documentTypeId: r.documentTypeId, name: r.name, description: r.description, required: r.required, bothSides: r.bothSides, alternativeGroup: r.alternativeGroup, fileTypes: r.fileTypes, maxSizeKb: Math.min(r.maxSizeKb, platformMaxUploadKb()) })),
     documents,
     // Each payment as it was recorded: its amounts in its base currency, and the conversions stored with it
     // (fee currency to base, base to the currency the applicant was viewing). Null where nothing was converted.
@@ -338,16 +342,22 @@ export async function uploadDocument(user: PublicUser, applicationInstitutionId:
     .where(and(eq(uploadRequirements.id, requirementId), eq(uploadRequirements.institutionId, app.institutionId), eq(uploadRequirements.status, "ACTIVE")))
     .limit(1);
   if (!requirement) throw new ValidationError({ requirementId: "Choose one of this institution's document requirements." });
-  assertReplaceable(app, requirement.id);
+  // A two-sided document is uploaded as two files, each saying which side it is; any other takes no side.
+  const sent = String(form.get("side") ?? "");
+  if (requirement.bothSides && sent !== "FRONT" && sent !== "BACK") throw new ValidationError({ side: "Say which side this is: front or back." });
+  const side: DocumentSide | null = requirement.bothSides ? (sent as DocumentSide) : null;
+  assertReplaceable(app, requirement.id, side);
 
   const stored = await storeUpload({ owner: user, file, purpose: "application-document", institutionId: app.institutionId, allowedTypes: requirement.fileTypes, maxSizeKb: requirement.maxSizeKb });
   let replaced: StoredFile[];
   try {
     replaced = await db.transaction(async (tx) => {
-      // One document per requirement: a new upload replaces the previous one.
+      // One file per requirement, or per side of a two-sided one: a new upload replaces the previous one. (A file with no
+      // side on a two-sided requirement is its front, from before it needed two.)
+      const sameSlot = !side ? undefined : side === "FRONT" ? or(eq(applicationDocuments.side, "FRONT"), isNull(applicationDocuments.side)) : eq(applicationDocuments.side, "BACK");
       const previous = await tx
         .delete(applicationDocuments)
-        .where(and(eq(applicationDocuments.applicationInstitutionId, app.id), eq(applicationDocuments.requirementId, requirement.id)))
+        .where(and(eq(applicationDocuments.applicationInstitutionId, app.id), eq(applicationDocuments.requirementId, requirement.id), sameSlot))
         .returning({ fileId: applicationDocuments.fileId });
       // Whose the document is and what it is for come from the application it is uploaded to, never from the request.
       await tx.insert(applicationDocuments).values({
@@ -359,9 +369,10 @@ export async function uploadDocument(user: PublicUser, applicationInstitutionId:
         requirementId: requirement.id,
         requirementName: requirement.name,
         documentTypeId: requirement.documentTypeId,
+        side,
         fileId: stored.id,
       });
-      await audit(tx, { action: "upload", entityType: "application-document", entityId: app.id, institutionId: app.institutionId, meta: { requirement: requirement.name, documentTypeId: requirement.documentTypeId, fileId: stored.id } });
+      await audit(tx, { action: "upload", entityType: "application-document", entityId: app.id, institutionId: app.institutionId, meta: { requirement: requirement.name, side, documentTypeId: requirement.documentTypeId, fileId: stored.id } });
       const retired = await markFilesDeleted(tx, previous.map((d) => d.fileId));
       await syncCompletion(tx, app.id);
       return retired;
@@ -381,7 +392,7 @@ export async function removeDocument(user: PublicUser, applicationInstitutionId:
     const app = await loadOwn(tx, user, applicationInstitutionId);
     assertEditable(app, CORRECTABLE_STATUSES);
     const doc = app.documents.find((d) => d.id === documentId);
-    if (doc?.requirementId) assertReplaceable(app, doc.requirementId);
+    if (doc?.requirementId) assertReplaceable(app, doc.requirementId, doc.side);
     const [deleted] = await tx
       .delete(applicationDocuments)
       .where(and(eq(applicationDocuments.id, documentId), eq(applicationDocuments.applicationInstitutionId, app.id)))

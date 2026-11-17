@@ -83,6 +83,8 @@ export interface ReviewDocument {
   id: string;
   requirementId: string | null;
   requirementName: string;
+  /** Which side of a two-sided requirement this file is; null for an ordinary one-file requirement. */
+  side: "FRONT" | "BACK" | null;
   documentTypeId: string | null;
   required: boolean;
   reviewStatus: "PENDING" | "APPROVED" | "REJECTED";

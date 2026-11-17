@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { Plus, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Card, EmptyState } from "@/components/ui";
@@ -14,6 +15,7 @@ import { useT } from "@/lib/i18n/client";
 import { LogoUpload } from "./LogoUpload";
 import { DESCRIPTION_MAX_CHARS, DESCRIPTION_MAX_WORDS, MOTTO_MAX_CHARS, descriptionProblem, wordCount } from "@/lib/institution/profile";
 import { fromLocalInput, toLocalInput, windowProblems } from "@/lib/institution/applicationWindow";
+import { MAX_ACCREDITATIONS, allAccreditations, codeKey, repeatedCodes, type Accreditation } from "@/lib/institution/accreditations";
 
 type Draft = Omit<AdminInstitution, "id" | "createdAt" | "updatedAt" | "webFee"> & { webFee: string };
 type Errors = Partial<Record<keyof Draft | "countryId", string>>;
@@ -22,6 +24,7 @@ const EMPTY: Draft = {
   typeId: "",
   accreditationBodyId: "",
   accreditationCode: "",
+  additionalAccreditations: [],
   name: "",
   address: "",
   location: "",
@@ -128,9 +131,17 @@ function InstitutionForm({ initial }: { initial?: AdminInstitution }) {
       if (problems.opensAt) e.applicationsOpenAt = tr(problems.opensAt);
       if (problems.closesAt) e.applicationsCloseAt = tr(problems.closesAt);
     }
-    const code = form.accreditationCode.trim().toLowerCase();
-    if (code && institutionStore.getAll().some((i) => i.id !== initial?.id && i.accreditationCode.trim().toLowerCase() === code)) {
-      e.accreditationCode = tr("Another institution already uses this accreditation code.");
+    // The primary accreditation's number, against every number the other institutions hold.
+    const taken = new Set(institutionStore.getAll().filter((i) => i.id !== initial?.id).flatMap((i) => allAccreditations(i).map((a) => codeKey(a.code))));
+    if (form.accreditationCode.trim() && taken.has(codeKey(form.accreditationCode))) e.accreditationCode = tr("Another institution already uses this accreditation code.");
+    // The others: each one complete (a row left empty is simply dropped on saving), no number twice, none another institution holds.
+    const others = form.additionalAccreditations.filter((a) => a.bodyId || a.code.trim());
+    if (others.some((a) => !a.bodyId || !a.code.trim())) e.additionalAccreditations = tr("Choose the body and enter the number for each accreditation, or remove the empty ones.");
+    else {
+      const repeated = repeatedCodes([{ bodyId: form.accreditationBodyId, code: form.accreditationCode }, ...others]);
+      const held = others.find((a) => taken.has(codeKey(a.code)));
+      if (repeated.length) e.additionalAccreditations = tr("The accreditation number {codes} is listed more than once.", { codes: repeated.join(", ") });
+      else if (held) e.additionalAccreditations = tr("The accreditation number {code} is already used by another institution.", { code: held.code.trim() });
     }
     return e;
   }
@@ -147,6 +158,7 @@ function InstitutionForm({ initial }: { initial?: AdminInstitution }) {
       ...form,
       name: form.name.trim(),
       accreditationCode: form.accreditationCode.trim(),
+      additionalAccreditations: form.additionalAccreditations.filter((a) => a.bodyId || a.code.trim()).map((a) => ({ bodyId: a.bodyId, code: a.code.trim() })),
       email: form.email.trim(),
       website: form.website.trim(),
       motto: form.motto.trim(),
@@ -196,6 +208,15 @@ function InstitutionForm({ initial }: { initial?: AdminInstitution }) {
           <Field label={tr("Accreditation code")} required error={errors.accreditationCode} hint={tr("As printed on the accreditation certificate.")}>
             <TextInput value={form.accreditationCode} onChange={(e) => set("accreditationCode", e.target.value)} placeholder={tr("e.g. MINESUP/UNI/2009/014")} />
           </Field>
+          <div className="sm:col-span-2">
+            <AccreditationRows
+              items={form.additionalAccreditations}
+              onChange={(next) => set("additionalAccreditations", next)}
+              bodies={bodies}
+              describe={(p) => `${p.code} — ${p.label}${p.countryId && countryNames.get(p.countryId) ? ` (${countryNames.get(p.countryId)})` : ""}`}
+              error={errors.additionalAccreditations}
+            />
+          </div>
         </div>
       </Section>
 
@@ -348,5 +369,43 @@ function ParamSelect({
         </option>
       ))}
     </SelectInput>
+  );
+}
+
+/**
+ * An institution's other accreditations, under its primary one: another body's
+ * number, or a second number from the same body. Each is a body and a number.
+ */
+function AccreditationRows({ items, onChange, bodies, describe, error }: { items: Accreditation[]; onChange: (next: Accreditation[]) => void; bodies: ParamItem[]; describe: (p: ParamItem) => string; error?: string }) {
+  const tr = useT();
+  const update = (index: number, patch: Partial<Accreditation>) => onChange(items.map((a, i) => (i === index ? { ...a, ...patch } : a)));
+  return (
+    <div>
+      <p className="text-sm font-medium text-[var(--color-ink)]">{tr("Other accreditations")}</p>
+      <p className="mt-0.5 text-xs text-[var(--color-ink-faint)]">{tr("If it holds accreditation from another body, or a second number from the same one, add it here.")}</p>
+      <div className="mt-2 space-y-2">
+        {items.map((a, i) => (
+          <div key={i} className="grid items-center gap-2 sm:grid-cols-[1fr_1fr_auto]">
+            <ParamSelect items={selectableParams(bodies, a.bodyId)} value={a.bodyId} onChange={(v) => update(i, { bodyId: v })} render={describe} id={`accreditation-body-${i}`} />
+            <TextInput value={a.code} onChange={(e) => update(i, { code: e.target.value })} aria-label={tr("Accreditation code {n}", { n: i + 2 })} placeholder={tr("e.g. MINESUP/UNI/2009/014")} />
+            <button type="button" onClick={() => onChange(items.filter((_, j) => j !== i))} aria-label={tr("Remove accreditation {n}", { n: i + 2 })} className="rounded-lg p-2 text-[var(--color-ink-soft)] hover:bg-[var(--color-paper)] hover:text-[var(--color-danger)]">
+              <Trash2 className="h-4 w-4" strokeWidth={1.75} />
+            </button>
+          </div>
+        ))}
+      </div>
+      {error && (
+        <p role="alert" className="mt-1.5 text-sm text-[var(--color-danger)]">
+          {error}
+        </p>
+      )}
+      {items.length < MAX_ACCREDITATIONS - 1 && (
+        <div className="mt-2">
+          <SecondaryButton type="button" onClick={() => onChange([...items, { bodyId: "", code: "" }])}>
+            <Plus className="h-4 w-4" /> {tr("Add another accreditation")}
+          </SecondaryButton>
+        </div>
+      )}
+    </div>
   );
 }

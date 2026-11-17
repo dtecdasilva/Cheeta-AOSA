@@ -73,7 +73,7 @@ export function AdminDashboard() {
         (!institutionId || i.id === institutionId) &&
         (!typeId || i.typeId === typeId) &&
         (!regionId || i.regionId === regionId) &&
-        (!search || matchesSearch(search, [i.name, i.accreditationCode, data.label(i.townId)]) || apps.some((a) => a.institutionId === i.id))
+        (!search || matchesSearch(search, [i.name, i.accreditationCode, ...i.additionalAccreditations.map((a) => a.code), data.label(i.townId)]) || apps.some((a) => a.institutionId === i.id))
     );
 
     const reached = STAGES.map((s) => ({ ...s, count: 0 }));

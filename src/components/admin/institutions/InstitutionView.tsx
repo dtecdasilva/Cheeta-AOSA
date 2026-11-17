@@ -93,6 +93,25 @@ export function InstitutionView({ id }: { id: string }) {
               { label: tr("Institution name"), value: inst.name },
               { label: tr("Accredited by"), value: body ? `${body.label} (${body.code})` : "—" },
               { label: tr("Accreditation code"), value: inst.accreditationCode },
+              ...(inst.additionalAccreditations.length
+                ? [
+                    {
+                      label: tr("Other accreditations"),
+                      value: (
+                        <ul className="space-y-0.5">
+                          {inst.additionalAccreditations.map((a, i) => {
+                            const b = data.paramById.get(a.bodyId);
+                            return (
+                              <li key={i}>
+                                {b ? `${b.label} (${b.code})` : "—"} · {a.code}
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      ),
+                    },
+                  ]
+                : []),
               { label: tr("Status"), value: active ? tr("Active") : tr("Inactive") },
               { label: tr("Web fee"), value: inst.webFee === null ? tr("Platform web fee") : formatCurrency(inst.webFee) },
             ]}

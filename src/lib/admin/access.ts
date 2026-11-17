@@ -99,13 +99,29 @@ export const accountStore = createApiCollection<PlatformAccount>("accounts", () 
   },
 });
 
-/** Emails the account a password reset. Returns the server's reason if it refuses. */
-export async function sendAccountPasswordReset(id: string): Promise<string | null> {
+/**
+ * Emails the account a password reset link. `delivered` is false when the server could not actually email it (no email
+ * provider is set up, or the send failed), so the screen doesn't claim a link went out that didn't.
+ */
+export async function sendAccountPasswordReset(id: string): Promise<{ error: string } | { delivered: boolean }> {
   try {
     const res = await fetch(`/api/admin/accounts/${encodeURIComponent(id)}/reset-password`, { method: "POST" });
-    if (res.ok) return null;
-    return ((await res.json().catch(() => ({}))) as { error?: string }).error ?? "The reset could not be sent.";
+    const body = (await res.json().catch(() => ({}))) as { error?: string; delivered?: boolean };
+    if (!res.ok) return { error: body.error ?? "The reset could not be sent." };
+    return { delivered: body.delivered === true };
   } catch {
-    return "The reset could not be sent. Check your connection and try again.";
+    return { error: "The reset could not be sent. Check your connection and try again." };
+  }
+}
+
+/** Sets a temporary password for the account; the server returns it once, and the person must change it at their next sign-in. */
+export async function setAccountTemporaryPassword(id: string): Promise<{ error: string } | { password: string }> {
+  try {
+    const res = await fetch(`/api/admin/accounts/${encodeURIComponent(id)}/temporary-password`, { method: "POST" });
+    const body = (await res.json().catch(() => ({}))) as { error?: string; fieldErrors?: Record<string, string>; temporaryPassword?: string };
+    if (!res.ok || !body.temporaryPassword) return { error: Object.values(body.fieldErrors ?? {})[0] ?? body.error ?? "The temporary password could not be set." };
+    return { password: body.temporaryPassword };
+  } catch {
+    return { error: "The temporary password could not be set. Check your connection and try again." };
   }
 }

@@ -4,6 +4,7 @@ import { ADMIN_STATUS_LABELS } from "@/lib/admin/status";
 import { formatAmount } from "@/lib/currency/data";
 import { EDITABLE_STATUSES, canTransition, nextStatuses, type StatusActor } from "@/lib/applications/statusFlow";
 import { demographicCompletion } from "@/lib/demographic/completion";
+import { nameWithSide, uploadReadiness } from "@/lib/institution/uploadRequirements";
 import type { ApplicationStatus } from "@/lib/types";
 import type { Executor } from "@/server/db/client";
 import { applicationFees, applicationInstitutions, applicationStatusEvents, applications, demographicProfiles, educationRecords, files, parameters, programs } from "@/server/db/schema";
@@ -202,8 +203,8 @@ export async function readiness(db: Executor, app: LoadedApplication, opts: { re
     : [];
   const withdrawn = app.choices.filter((c) => !offered.some((o) => o.id === c.programId));
 
-  // Uploads: every required document there, its file still stored, and none the institution rejected.
-  const required = app.requirements.filter((r) => r.required);
+  // Uploads: every document asked for there (both sides of a two-sided one; any one of a group of alternatives), its
+  // file still stored, and none the institution rejected that another alternative doesn't make up for.
   const stored = app.documents.length
     ? await db
         .select({ id: files.id, deletedAt: files.deletedAt })
@@ -211,8 +212,9 @@ export async function readiness(db: Executor, app: LoadedApplication, opts: { re
         .where(inArray(files.id, app.documents.map((d) => d.fileId)))
     : [];
   const present = app.documents.filter((d) => stored.some((f) => f.id === d.fileId && !f.deletedAt));
-  const missing = required.filter((r) => !present.some((d) => d.requirementId === r.id));
-  const rejected = app.documents.filter((d) => d.reviewStatus === "REJECTED");
+  const uploads = uploadReadiness(app.requirements, present);
+  // A rejected file that belongs to no requirement any more still has to be replaced.
+  const rejected = [...uploads.rejected, ...present.filter((d) => d.reviewStatus === "REJECTED" && !app.requirements.some((r) => r.id === d.requirementId))];
 
   // Fee and payment: the fee could be worked out, and Cheeta administration has approved a payment of it.
   const approved = app.payments.find((p) => p.approval === "APPROVED");
@@ -269,8 +271,8 @@ export async function readiness(db: Executor, app: LoadedApplication, opts: { re
     {
       key: "documents",
       label: "Required uploads",
-      ok: missing.length === 0 && rejected.length === 0,
-      detail: missing.length ? `Missing: ${missing.map((r) => r.name).join(", ")}` : rejected.length ? `Rejected, upload again: ${rejected.map((d) => d.requirementName).join(", ")}` : `All ${required.length} uploaded`,
+      ok: uploads.missing.length === 0 && rejected.length === 0,
+      detail: uploads.missing.length ? `Missing: ${uploads.missing.join(", ")}` : rejected.length ? `Rejected, upload again: ${rejected.map((d) => nameWithSide(d.requirementName, d.side)).join(", ")}` : `All ${uploads.askedFor} uploaded`,
     },
     {
       key: "fee",

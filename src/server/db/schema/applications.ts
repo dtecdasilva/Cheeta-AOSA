@@ -403,6 +403,8 @@ export const applicationDocuments = pgTable(
     requirementName: text("requirement_name").notNull(),
     /** Parameter id in "upload-types": the kind of document this is. */
     documentTypeId: text("document_type_id").references(() => parameters.id),
+    /** Which side of a two-sided requirement this file is; null for an ordinary one-file requirement. */
+    side: text("side", { enum: ["FRONT", "BACK"] }),
     fileId: text("file_id")
       .notNull()
       .references(() => files.id),

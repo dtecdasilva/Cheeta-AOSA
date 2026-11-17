@@ -339,7 +339,7 @@ function ItemView({
 }) {
   const tr = useT();
   const institutions = institutionStore.useItems();
-  const usedBy = institutions.filter((i) => [i.typeId, i.accreditationBodyId, i.regionId, i.townId, i.quarterId].includes(item.id));
+  const usedBy = institutions.filter((i) => [i.typeId, i.accreditationBodyId, ...i.additionalAccreditations.map((a) => a.bodyId), i.regionId, i.townId, i.quarterId].includes(item.id));
   const childCategory = CATEGORY_DEFS.find((d) => d.parent?.category === def.key);
 
   return (

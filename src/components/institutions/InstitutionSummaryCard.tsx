@@ -9,6 +9,7 @@ import type { InstitutionListing } from "@/lib/institutionDiscovery/data";
 import { formatDate } from "@/lib/utils";
 import { useT } from "@/lib/i18n/client";
 import { InstitutionLogo } from "./InstitutionLogo";
+import { uploadUnits } from "@/lib/institution/uploadRequirements";
 
 /**
  * One institution on the applicant's application: its status, the
@@ -33,8 +34,9 @@ export default function InstitutionSummaryCard({
 }) {
   const tr = useT();
   const { institution, choices, requirements, documents } = application;
-  const required = requirements.filter((r) => r.required);
-  const uploadedRequired = required.filter((r) => documents.some((d) => d.requirementId === r.id)).length;
+  // Both sides of a two-sided document, and any one of a group of alternatives, count as one thing provided.
+  const required = uploadUnits(requirements, documents).filter((u) => u.required);
+  const uploadedRequired = required.filter((u) => u.complete).length;
   const lastUpload = documents.reduce<string | null>((latest, d) => (!latest || d.uploadedAt > latest ? d.uploadedAt : latest), null);
   const reviewed = { approved: documents.filter((d) => d.reviewStatus === "APPROVED").length, rejected: documents.filter((d) => d.reviewStatus === "REJECTED").length, pending: documents.filter((d) => d.reviewStatus === "PENDING").length };
   const programsHref = `/student/institutions/add?institution=${encodeURIComponent(institution.id)}&view=programs`;

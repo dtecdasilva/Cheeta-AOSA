@@ -307,6 +307,7 @@ export async function getForInstitution(user: PublicUser, id: string) {
             id: d.id,
             requirementId: d.requirementId,
             requirementName: d.requirementName,
+            side: d.side,
             documentTypeId: d.documentTypeId,
             required: requirement?.required ?? false,
             reviewStatus: d.reviewStatus,

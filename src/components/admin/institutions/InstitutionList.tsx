@@ -10,6 +10,7 @@ import { ActiveBadge, FilterBar, FilterSelect, Pager, ResultCount, SearchField, 
 import { useAdminData } from "@/lib/admin/useAdminData";
 import { institutionStore } from "@/lib/admin/institutions";
 import { matchesSearch } from "@/lib/admin/filters";
+import { allAccreditations } from "@/lib/institution/accreditations";
 import { formatCurrency } from "@/lib/utils";
 import { useT } from "@/lib/i18n/client";
 
@@ -29,10 +30,10 @@ export function InstitutionList() {
         .filter(
           (i) =>
             (!typeId || i.typeId === typeId) &&
-            (!bodyId || i.accreditationBodyId === bodyId) &&
+            (!bodyId || allAccreditations(i).some((a) => a.bodyId === bodyId)) &&
             (!regionId || i.regionId === regionId) &&
             (!status || i.status === status) &&
-            matchesSearch(search, [i.name, i.accreditationCode, i.contactName, i.email, i.phone, data.label(i.townId), data.label(i.quarterId)])
+            matchesSearch(search, [i.name, ...allAccreditations(i).map((a) => a.code), i.contactName, i.email, i.phone, data.label(i.townId), data.label(i.quarterId)])
         ),
     [data, search, typeId, bodyId, regionId, status]
   );
@@ -122,6 +123,7 @@ export function InstitutionList() {
                   <Td>
                     <p className="text-[var(--color-ink)]">{data.paramById.get(i.accreditationBodyId)?.code ?? "—"}</p>
                     <p className="mt-0.5 text-xs text-[var(--color-ink-faint)]">{i.accreditationCode}</p>
+                    {i.additionalAccreditations.length > 0 && <p className="mt-0.5 text-xs text-[var(--color-ink-faint)]">{tr("+{count} more", { count: i.additionalAccreditations.length })}</p>}
                   </Td>
                   <Td>
                     <p className="text-[var(--color-ink)]">

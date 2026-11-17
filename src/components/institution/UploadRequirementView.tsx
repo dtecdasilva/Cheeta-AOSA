@@ -13,6 +13,8 @@ export default async function UploadRequirementView({ req, canEdit }: { req: Upl
           items={[
             { label: tr("Document type"), value: req.custom ? tr("{name} (your own document)", { name: req.name }) : req.documentTypeId ? req.name : tr("Not chosen yet") },
             { label: tr("Required or optional"), value: req.required ? tr("Required: an application can't be submitted without it") : tr("Optional: applicants may leave it out") },
+            { label: tr("Sides"), value: req.bothSides ? tr("Front and back (two files)") : tr("One file") },
+            { label: tr("Alternative group"), value: req.alternativeGroup ? tr("{group}: applicants provide any one document in this group", { group: req.alternativeGroup }) : tr("None: applicants must provide this document") },
             { label: tr("Accepted file types"), value: formatFileTypes(req.fileTypes) },
             { label: tr("Maximum size"), value: formatFileSize(req.maxSizeKb) },
             { label: tr("Status"), value: req.status === "ACTIVE" ? tr("Active") : tr("Inactive") },

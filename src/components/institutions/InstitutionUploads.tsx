@@ -4,7 +4,8 @@ import Link from "next/link";
 import { FormError } from "@/components/Form";
 import { EmptyState } from "@/components/ui";
 import { StatusBadge } from "@/components/StatusBadge";
-import { useMyApplications, type MyApplication } from "@/lib/applications/api";
+import { useMyApplications, type DocumentView, type MyApplication } from "@/lib/applications/api";
+import { documentIn, slotsOf, uploadUnits } from "@/lib/institution/uploadRequirements";
 import type { DocumentRequirement } from "@/lib/institutionDiscovery/data";
 import { buttonClass } from "@/lib/ui/button";
 import DocumentUploadRow from "./DocumentUploadRow";
@@ -48,25 +49,56 @@ export function InstitutionUploads() {
 
 function ApplicationUploads({ application, mine }: { application: MyApplication; mine: ReturnType<typeof useMyApplications> }) {
   const tr = useT();
-  const required = application.requirements.filter((r) => r.required);
-  const optional = application.requirements.filter((r) => !r.required);
-  const documentFor = (r: DocumentRequirement) => application.documents.find((d) => d.requirementId === r.id);
-  const done = required.filter((r) => documentFor(r)).length;
+  // What the applicant has to provide: a document on its own, or a group of alternatives of which any one will do.
+  // (The rules are shared with the server's readiness check: src/lib/institution/uploadRequirements.ts.)
+  const units = uploadUnits(application.requirements, application.documents);
+  const required = units.filter((u) => u.required);
+  const optional = units.filter((u) => !u.required);
+  const done = required.filter((u) => u.complete).length;
 
   // Before submission any document can change. Once the institution has sent the application back,
   // a missing document can be added and a rejected one replaced; reviewed ones stay as they are.
-  const canChange = (r: DocumentRequirement) => {
+  const canChange = (current?: DocumentView) => {
     if (application.canEdit) return true;
     if (!application.canUploadDocuments) return false;
-    const current = documentFor(r);
     return !current || current.reviewStatus === "REJECTED";
   };
 
-  const rows = (list: DocumentRequirement[]) =>
-    list.map((r) => {
-      const current = documentFor(r);
-      return <DocumentUploadRow key={r.id} requirement={r} document={current} canChange={canChange(r)} onUpload={(file) => mine.upload(application.id, r.id, file)} onRemove={() => mine.removeDocument(application.id, current!.id)} />;
+  // One requirement: a row, or for a two-sided document a row for each side.
+  const rowsOf = (r: DocumentRequirement) =>
+    slotsOf(r).map((side) => {
+      const current = documentIn(r, application.documents, side);
+      return (
+        <DocumentUploadRow
+          key={`${r.id}:${side ?? "file"}`}
+          requirement={r}
+          side={side ?? undefined}
+          document={current}
+          canChange={canChange(current)}
+          onUpload={(file) => mine.upload(application.id, r.id, file, side ?? undefined)}
+          onRemove={() => mine.removeDocument(application.id, current!.id)}
+        />
+      );
     });
+
+  const unitRows = (u: (typeof units)[number]) =>
+    u.group ? (
+      <div key={u.requirements[0].id} className="my-2 rounded-lg border border-[var(--color-line-strong)] bg-[var(--color-paper)] px-4 pt-3">
+        <p className="text-sm font-medium text-[var(--color-ink)]">{tr("Provide one of these: {group}", { group: u.group })}</p>
+        <p className="text-xs text-[var(--color-ink-soft)]">
+          {u.satisfiedBy ? tr("You've provided {name}, so the other isn't needed.", { name: tr(u.satisfiedBy.name) }) : tr("Upload any one of the following. You don't need all of them.")}
+        </p>
+        <div className="divide-y divide-dashed divide-[var(--color-line-strong)]">
+          {u.requirements.map((r) => (
+            <div key={r.id} className={u.satisfiedBy && u.satisfiedBy.id !== r.id ? "opacity-60" : undefined}>
+              {rowsOf(r)}
+            </div>
+          ))}
+        </div>
+      </div>
+    ) : (
+      <div key={u.requirements[0].id}>{rowsOf(u.requirements[0])}</div>
+    );
 
   return (
     <section id={application.id} className="mb-6 scroll-mt-6 rounded-xl border border-[var(--color-line)] bg-[var(--color-surface)] p-5">
@@ -93,13 +125,13 @@ function ApplicationUploads({ application, mine }: { application: MyApplication;
           {required.length > 0 && (
             <>
               <div className="mb-1 text-sm font-medium">{tr("Required documents")}</div>
-              <div className="divide-y divide-dashed divide-[var(--color-line-strong)]">{rows(required)}</div>
+              <div className="divide-y divide-dashed divide-[var(--color-line-strong)]">{required.map(unitRows)}</div>
             </>
           )}
           {optional.length > 0 && (
             <>
               <div className="mb-1 mt-4 text-sm font-medium">{tr("Optional documents")}</div>
-              <div className="divide-y divide-dashed divide-[var(--color-line-strong)]">{rows(optional)}</div>
+              <div className="divide-y divide-dashed divide-[var(--color-line-strong)]">{optional.map(unitRows)}</div>
             </>
           )}
         </div>

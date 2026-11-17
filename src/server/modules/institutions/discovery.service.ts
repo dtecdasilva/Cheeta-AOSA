@@ -116,7 +116,7 @@ export async function getOpenInstitution(id: string): Promise<InstitutionDetails
   if (!row) throw new NotFoundError("Institution");
 
   const [labels, offered, requirementRows] = await Promise.all([
-    labelsOf(db, [row.typeId, row.townId, row.regionId, row.accreditationBodyId]),
+    labelsOf(db, [row.typeId, row.townId, row.regionId, row.accreditationBodyId, ...row.additionalAccreditations.map((a) => a.bodyId)]),
     offeredPrograms(db, [id]),
     db
       .select()
@@ -135,7 +135,7 @@ export async function getOpenInstitution(id: string): Promise<InstitutionDetails
     department.programs.push({ id: o.program.id, code: o.program.code, name: o.program.name, qualification: o.qualification, availableSpaces: o.program.availableSpaces });
   }
 
-  const requirements: DocumentRequirement[] = requirementRows.map((r) => ({ id: r.id, name: r.name, description: r.description, required: r.required, fileTypes: r.fileTypes, maxSizeKb: Math.min(r.maxSizeKb, platformMaxUploadKb()) }));
+  const requirements: DocumentRequirement[] = requirementRows.map((r) => ({ id: r.id, name: r.name, description: r.description, required: r.required, bothSides: r.bothSides, alternativeGroup: r.alternativeGroup, fileTypes: r.fileTypes, maxSizeKb: Math.min(r.maxSizeKb, platformMaxUploadKb()) }));
   // Required documents first, then optional ones.
   requirements.sort((a, b) => Number(b.required) - Number(a.required) || a.name.localeCompare(b.name));
 
@@ -144,7 +144,8 @@ export async function getOpenInstitution(id: string): Promise<InstitutionDetails
     address: row.address,
     phone: row.phone,
     email: row.email,
-    accreditation: [labels.get(row.accreditationBodyId)?.label, row.accreditationCode].filter(Boolean).join(" · "),
+    // The primary accreditation first, then any others.
+    accreditation: [{ bodyId: row.accreditationBodyId, code: row.accreditationCode }, ...row.additionalAccreditations].map((a) => [labels.get(a.bodyId)?.label, a.code].filter(Boolean).join(" · ")).filter(Boolean).join("; "),
     faculties: tree,
     requirements,
   };

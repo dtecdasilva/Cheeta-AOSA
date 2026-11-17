@@ -25,7 +25,7 @@ const CONFIGURATION = new Set([
 
 const APPLICATION = new Set(["application-bundle", "program-choices", "education-record", "examination-record", "examination-result", "demographic-profile", "display-currency", "application-comment"]);
 
-const AUTH_ACTIONS = new Set(["login", "login_failed", "login_blocked", "logout", "password_reset", "password_reset_requested", "email_verified"]);
+const AUTH_ACTIONS = new Set(["login", "login_failed", "login_blocked", "logout", "password_reset", "password_reset_requested", "password_set_by_admin", "email_verified"]);
 
 /** Decision verbs: the record was checked and a ruling made on it. */
 const VERIFY_ACTIONS = new Set(["approve", "reject", "verify", "verify-payment", "query", "reopen", "review"]);

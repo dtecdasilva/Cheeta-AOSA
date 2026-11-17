@@ -37,6 +37,10 @@ export interface DocumentRequirement {
   name: string;
   description: string;
   required: boolean;
+  /** The front and the back are uploaded as two files. */
+  bothSides: boolean;
+  /** Requirements with the same group name are alternatives: any one of them will do. Empty: it stands alone. */
+  alternativeGroup: string;
   /** Lower-case extensions accepted, e.g. ["pdf", "jpg"]. */
   fileTypes: string[];
   maxSizeKb: number;

@@ -4,9 +4,12 @@ import { useState } from "react";
 import { Field, FormError, PrimaryButton, SecondaryButton, SelectInput, TextArea, TextInput } from "@/components/Form";
 import {
   CUSTOM_DOCUMENT_TYPE,
+  MAX_GROUP_NAME_CHARS,
   MIN_UPLOAD_SIZE_KB,
   UPLOAD_FILE_TYPE_LABELS,
+  cleanGroupName,
   formatFileSize,
+  groupKey,
   normaliseFileType,
   validateRequirementLimits,
   type DocumentTypeOption,
@@ -14,6 +17,7 @@ import {
   type UploadRequirement,
 } from "@/lib/institution/uploadRequirements";
 import { useRecordForm } from "./useRecordForm";
+import { useInstitutionList } from "@/lib/institution/api";
 import { useT } from "@/lib/i18n/client";
 
 /**
@@ -35,6 +39,8 @@ export default function UploadRequirementForm({ initial, documentTypes }: { init
       name: initial?.custom ? initial.name : "",
       description: initial?.description ?? "",
       required: initial?.required ?? true,
+      bothSides: initial?.bothSides ?? false,
+      alternativeGroup: initial?.alternativeGroup ?? "",
       fileTypes: (initial?.fileTypes ?? []).map(normaliseFileType),
       maxSizeKb: initial ? String(initial.maxSizeKb) : "",
       status: initial?.status ?? "ACTIVE",
@@ -42,6 +48,13 @@ export default function UploadRequirementForm({ initial, documentTypes }: { init
     initial?.id
   );
   const [attempted, setAttempted] = useState(false);
+
+  // The group (the A/L or the Baccalauréat) this joins, and who else is in it.
+  const { items: all } = useInstitutionList<UploadRequirement>("upload-requirements");
+  const others = (all ?? []).filter((r) => r.id !== initial?.id && r.status === "ACTIVE");
+  const groupNames = [...new Map(others.filter((r) => r.alternativeGroup).map((r) => [groupKey(r.alternativeGroup), cleanGroupName(r.alternativeGroup)])).values()];
+  const groupTyped = groupKey(form.alternativeGroup);
+  const siblings = groupTyped ? others.filter((r) => groupKey(r.alternativeGroup) === groupTyped) : [];
 
   // A type can be asked for once, so those already on the list aren't offered, apart from this requirement's own.
   const options = documentTypes.filter((t) => !t.inUse || t.id === initial?.documentTypeId);
@@ -69,7 +82,7 @@ export default function UploadRequirementForm({ initial, documentTypes }: { init
     const { status, maxSizeKb, ...values } = form;
     const { name, ...rest } = values;
     const custom = values.documentTypeId === CUSTOM_DOCUMENT_TYPE;
-    const body = { ...rest, ...(custom ? { name: name.trim() } : {}), description: values.description.trim(), maxSizeKb: Number(maxSizeKb) };
+    const body = { ...rest, ...(custom ? { name: name.trim() } : {}), description: values.description.trim(), alternativeGroup: cleanGroupName(values.alternativeGroup), maxSizeKb: Number(maxSizeKb) };
     // On a new requirement the status isn't sent: it starts active.
     void save({ documentTypeId: "Choose the document type." }, initial ? { ...body, status } : body);
   }
@@ -107,12 +120,43 @@ export default function UploadRequirementForm({ initial, documentTypes }: { init
         <TextArea rows={2} value={form.description} onChange={(e) => set("description", e.target.value)} maxLength={1000} placeholder={tr("Full birth certificate issued by a civil status registry.")} />
       </Field>
 
-      <Field label={tr("Required or optional")} error={errors.required} hint={form.required ? tr("An application can't be submitted without this document.") : tr("Applicants may upload it, but can submit without it.")}>
+      <Field
+        label={tr("Alternative to other documents")}
+        error={errors.alternativeGroup}
+        hint={
+          siblings.length
+            ? tr("Applicants provide any one of: {names}.", { names: [type?.label ?? (form.name.trim() || tr("this document")), ...siblings.map((r) => r.name)].join(", ") })
+            : groupTyped
+              ? tr("No other document is in this group yet. Give another document the same group name to make them alternatives.")
+              : tr("Leave empty if applicants must provide this document. To accept either of two documents (the A/L or the Baccalauréat), give both the same group name: applicants then only need one of them.")
+        }
+      >
+        <TextInput list="upload-requirement-groups" value={form.alternativeGroup} onChange={(e) => set("alternativeGroup", e.target.value)} maxLength={MAX_GROUP_NAME_CHARS} placeholder={tr("e.g. A/L or Baccalauréat")} />
+        <datalist id="upload-requirement-groups">
+          {groupNames.map((g) => (
+            <option key={g} value={g} />
+          ))}
+        </datalist>
+      </Field>
+
+      <Field
+        label={tr("Required or optional")}
+        error={errors.required}
+        hint={groupTyped ? (form.required ? tr("Applicants must provide one document from this group.") : tr("Optional, unless another document in this group is required.")) : form.required ? tr("An application can't be submitted without this document.") : tr("Applicants may upload it, but can submit without it.")}
+      >
         <SelectInput value={form.required ? "yes" : "no"} onChange={(e) => set("required", e.target.value === "yes")}>
           <option value="yes">{tr("Required")}</option>
           <option value="no">{tr("Optional")}</option>
         </SelectInput>
       </Field>
+
+      <label className="flex items-start gap-2.5 text-sm text-[var(--color-ink)]">
+        <input type="checkbox" checked={form.bothSides} onChange={(e) => set("bothSides", e.target.checked)} className="mt-0.5 h-4 w-4 accent-[var(--color-brand)]" />
+        <span>
+          {tr("Applicants upload both sides (front and back)")}
+          <span className="mt-0.5 block text-xs text-[var(--color-ink-faint)]">{tr("They are asked for two files, one for each side, and the document counts as provided only when both are uploaded. Use it for an ID card, for example.")}</span>
+        </span>
+      </label>
 
       <fieldset>
         <legend className="mb-1.5 block text-sm font-medium text-[var(--color-ink)]">
