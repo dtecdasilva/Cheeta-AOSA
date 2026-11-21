@@ -1,5 +1,6 @@
 "use client";
 
+import type { PaymentConfirmation } from "./confirmation";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 /**
@@ -71,6 +72,8 @@ export interface PaymentRecord {
   rejectionReason: string | null;
   note: string;
   bankCode: string | null;
+  /** Once Cheeta has approved it: whether the institution has confirmed it received the payment. Null before. */
+  institutionConfirmation: PaymentConfirmation | null;
   canReopen: boolean;
 }
 
@@ -92,6 +95,8 @@ export interface PaymentSummary {
 
 export interface PaymentFilters {
   approval: string;
+  /** Of the approved payments: PENDING | VERIFIED | NOT_RECEIVED, by the institution's confirmation. */
+  confirmation: string;
   institutionId: string;
   method: string;
   from: string;
@@ -163,17 +168,36 @@ export function usePaymentRecords(filters: PaymentFilters, page: number) {
 /** An application's fee as its institution may see it: paid under a bank code, or one masked line. */
 export type InstitutionFee =
   | { state: "AWAITING"; id: string; displayName: string }
-  | { state: "PAID"; id: string; applicationReference: string; displayName: string; programName: string | null; bankCode: string; /** The institution's own fee. The web fee is never included. */ applicationFee: number; currency: string; approvedAt: string };
+  | {
+      state: "PAID";
+      id: string;
+      applicationReference: string;
+      displayName: string;
+      programName: string | null;
+      bankCode: string;
+      /** The institution's own fee. The web fee is never included. */
+      applicationFee: number;
+      currency: string;
+      approvedAt: string;
+      /** Whether this institution has confirmed that it received the payment from Cheeta. */
+      confirmation: PaymentConfirmation;
+    };
 
 export interface InstitutionFeeSummary {
   awaiting: number;
   paid: number;
+  /** Of the paid ones: waiting for the institution to confirm, confirmed, and reported as not received. */
+  toConfirm: number;
+  confirmed: number;
+  notReceived: number;
   applicationFees: number;
   currency: string;
 }
 
-export function useInstitutionFees(filters: { state: string; q: string }, page: number, pageSize = 25) {
+export function useInstitutionFees(filters: { state: string; confirmation?: string; q: string }, page: number, pageSize = 25) {
   const [fees, setFees] = useState<InstitutionFee[] | null>(null);
+  // Bumped to fetch the same page again, after a payment has been confirmed.
+  const [refresh, setRefresh] = useState(0);
   const [summary, setSummary] = useState<InstitutionFeeSummary | null>(null);
   const [total, setTotal] = useState(0);
   const [error, setError] = useState<string | null>(null);
@@ -181,10 +205,12 @@ export function useInstitutionFees(filters: { state: string; q: string }, page: 
 
   const query = new URLSearchParams({ page: String(page), pageSize: String(pageSize) });
   if (filters.state) query.set("state", filters.state);
+  if (filters.confirmation) query.set("confirmation", filters.confirmation);
   if (filters.q) query.set("q", filters.q);
   const url = `/api/institution/fee-payments?${query}`;
 
   useEffect(() => {
+    // (a new `refresh` fetches the page again)
     const request = ++latest.current;
     fetch(url, { cache: "no-store" })
       .then(async (res) => {
@@ -197,9 +223,9 @@ export function useInstitutionFees(filters: { state: string; q: string }, page: 
         setError(null);
       })
       .catch(() => request === latest.current && setError("The application fees could not be loaded. Check your connection."));
-  }, [url]);
+  }, [url, refresh]);
 
-  return { fees, summary, total, pages: Math.max(1, Math.ceil(total / pageSize)), error };
+  return { fees, summary, total, pages: Math.max(1, Math.ceil(total / pageSize)), error, reload: () => setRefresh((n) => n + 1) };
 }
 
 /** Looks a bank code up at the signed-in institution. Null when no approved payment there has it. */

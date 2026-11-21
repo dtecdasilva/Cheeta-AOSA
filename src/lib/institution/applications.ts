@@ -114,7 +114,8 @@ export interface ReviewApplication {
     paidFrom: string;
     account: { label: string; provider: string; accountNumber: string } | null;
     approvedAt: string | null;
-    verification: { status: PaymentCheck; note: string; by: string | null; at: string | null };
+    /** The institution's own confirmation that it received the payment from Cheeta: "Verified by <institution>". */
+    verification: { status: PaymentCheck; note: string; by: string | null; institution: string; at: string | null };
   };
   choices?: { id: string; rank: number; programName: string; faculty: string; department: string; qualification: string }[];
   submitted?: boolean;
@@ -131,7 +132,8 @@ export interface ReviewApplication {
   comments?: { id: string; body: string; visibleToApplicant: boolean; by: string; at: string }[];
   abilities?: { review: boolean; verifyPayment: boolean; verifyUploads: boolean; acknowledge: boolean; reject: boolean; comment: boolean };
   actions?: {
-    verifyPayment: boolean;
+    /** Confirm (or report as not received) the payment Cheeta approved; allowed before or after the applicant submits. */
+    verifyPayment: { allowed: boolean; reason: string | null };
     verifyUploads: boolean;
     acknowledge: { allowed: boolean; reason: string | null };
     reject: { allowed: boolean; reason: string | null };

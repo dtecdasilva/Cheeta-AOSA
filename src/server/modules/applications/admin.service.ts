@@ -112,6 +112,8 @@ export async function listFeePayments(req: NextRequest) {
     req,
     pagination.extend({
       approval: z.enum(APPROVALS).optional(),
+      // Of the approved payments: what the institution has made of them.
+      confirmation: z.enum(["PENDING", "VERIFIED", "NOT_RECEIVED"]).optional(),
       institutionId: z.string().max(100).optional(),
       method: z.string().max(100).optional(),
       from: z.iso.date().optional(),
@@ -121,6 +123,7 @@ export async function listFeePayments(req: NextRequest) {
   );
   const conditions: (SQL | undefined)[] = [];
   if (query.approval) conditions.push(eq(feePayments.approval, query.approval));
+  if (query.confirmation) conditions.push(and(eq(feePayments.approval, "APPROVED"), eq(applicationInstitutions.paymentVerification, query.confirmation)));
   if (query.institutionId) conditions.push(eq(applicationInstitutions.institutionId, query.institutionId));
   if (query.method) conditions.push(eq(feePayments.method, query.method));
   if (query.from) conditions.push(gte(feePayments.submittedAt, new Date(`${query.from}T00:00:00Z`)));
@@ -137,6 +140,9 @@ export async function listFeePayments(req: NextRequest) {
       payment: feePayments,
       applicationReference: applicationInstitutions.reference,
       applicationStatus: applicationInstitutions.status,
+      institutionVerification: applicationInstitutions.paymentVerification,
+      institutionVerifiedAt: applicationInstitutions.paymentVerifiedAt,
+      institutionVerificationNote: applicationInstitutions.paymentVerificationNote,
       institutionId: applicationInstitutions.institutionId,
       institutionName: institutions.name,
       applicantName: users.fullName,
@@ -239,6 +245,8 @@ export async function listFeePayments(req: NextRequest) {
         rejectionReasonId: p.rejectionReasonId,
         note: p.note,
         bankCode: p.bankCode,
+        // Once Cheeta has approved it: whether the institution has confirmed that it received the payment ("Verified by <institution>").
+        institutionConfirmation: p.approval === "APPROVED" ? { status: r.institutionVerification, note: r.institutionVerificationNote, at: r.institutionVerifiedAt } : null,
         // A decision can be taken back only while nothing has been built on it (see reopenFeePayment).
         canReopen: p.approval !== "AWAITING" && others === 0 && (p.approval === "REJECTED" || EDITABLE_STATUSES.includes(r.applicationStatus as ApplicationStatus)),
       };
@@ -381,7 +389,7 @@ export async function reviewFeePayment(user: PublicUser, id: string, input: unkn
         institutionId: app.institutionId,
         category: "PAYMENT",
         title: `Application fee confirmed: ${bankCode}`,
-        summary: `${app.reference}: application fee of ${payment.applicationFee} ${payment.currency} confirmed by AOSA.`,
+        summary: `${app.reference}: application fee of ${payment.applicationFee} ${payment.currency} confirmed by AOSA. Confirm that you have received it from Cheeta AOSA; you can't acknowledge the application until you do.`,
         reference: app.reference,
         action: { label: "Open application", href: `/institution/applications/${app.id}` },
       });
@@ -409,6 +417,10 @@ async function reopenFeePayment(tx: Executor, payment: typeof feePayments.$infer
     .where(and(eq(feePayments.id, payment.id), eq(feePayments.approval, payment.approval)))
     .returning();
   if (!updated) throw new ConflictError("This payment has just been changed by someone else. Reload and try again.");
+  // The institution's confirmation was of the approved payment: with the approval withdrawn, it has to confirm again.
+  if (payment.approval === "APPROVED") {
+    await tx.update(applicationInstitutions).set({ paymentVerification: "PENDING", paymentVerifiedBy: null, paymentVerifiedAt: null, paymentVerificationNote: "" }).where(eq(applicationInstitutions.id, app.id));
+  }
   await syncCompletion(tx, app.id);
   await audit(tx, {
     action: "reopen",
@@ -434,7 +446,7 @@ async function reopenFeePayment(tx: Executor, payment: typeof feePayments.$infer
       institutionId: app.institutionId,
       category: "PAYMENT",
       title: `Bank code withdrawn: ${payment.bankCode}`,
-      summary: `${app.reference}: AOSA is checking this payment again. The bank code no longer identifies a paid applicant.`,
+      summary: `${app.reference}: AOSA is checking this payment again. The bank code no longer identifies a paid applicant, and any payment confirmation you made is cleared.`,
       reference: app.reference,
     });
   }

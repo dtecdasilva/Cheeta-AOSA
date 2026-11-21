@@ -13,6 +13,7 @@ import { useApplicationReview, type ActionOutcome, type ReviewApplication, type 
 import { formatDate, formatDateTime } from "@/lib/utils";
 import { useT } from "@/lib/i18n/client";
 import { SIDE_LABELS } from "@/lib/institution/uploadRequirements";
+import { confirmationText, confirmationTone } from "@/lib/payments/confirmation";
 
 /** A document's name for the reviewer: "National ID card (back)" for one side of a two-sided requirement. */
 const docLabel = (d: { requirementName: string; side: "FRONT" | "BACK" | null }, tr: ReturnType<typeof useT>) => (d.side ? `${tr(d.requirementName)} (${tr(SIDE_LABELS[d.side]).toLowerCase()})` : tr(d.requirementName));
@@ -105,7 +106,7 @@ export default function ApplicationReview({ id }: { id: string }) {
       {app.submitted && app.actions && <DecisionPanel app={app} reasons={reasons} onAcknowledge={(note) => run(review.acknowledge(note), tr("Application acknowledged. The applicant has been told and is on your deliberation list."))} onReject={(reasonId, note) => run(review.reject(reasonId, note), tr("Application rejected. The applicant has been told why."))} />}
 
       <div className="grid gap-6 lg:grid-cols-2">
-        {app.payment && <PaymentPanel app={app} />}
+        {app.payment && <PaymentPanel app={app} onVerify={(decision, note) => run(review.verifyPayment(decision, note), decision === "verify" ? tr("Payment confirmed. It can now be counted towards acknowledging this application.") : tr("Reported to Cheeta AOSA as not received. You can't acknowledge this application until it is sorted out."))} />}
         <Card padded={false}>
           <CardHeader title={tr("Study choices")} />
           {app.choices?.length ? (
@@ -301,13 +302,32 @@ function CancelDecisionPanel({ app, onCancel }: { app: ReviewApplication; onCanc
 // Payment
 // ---------------------------------------------------------------------------
 
-function PaymentPanel({ app }: { app: ReviewApplication }) {
+function PaymentPanel({ app, onVerify }: { app: ReviewApplication; onVerify: (decision: "verify" | "not_received", note?: string) => Promise<ActionOutcome> }) {
   const tr = useT();
   const money = useMoneyFormat();
   const p = app.payment!;
+  const v = p.verification;
+  const may = app.actions?.verifyPayment;
+  const [reporting, setReporting] = useState(false);
+  const [note, setNote] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  async function act(decision: "verify" | "not_received") {
+    if (decision === "not_received" && !note.trim()) return setError(tr("Say what is wrong with the payment."));
+    setBusy(true);
+    setError(null);
+    const r = await onVerify(decision, decision === "not_received" ? note.trim() : undefined);
+    setBusy(false);
+    if (r.ok) {
+      setReporting(false);
+      setNote("");
+    } else setError(tr(r.error));
+  }
+
   return (
     <Card padded={false}>
-      <CardHeader title={tr("Application fee")} description={tr("Paid to Cheeta AOSA and approved by Cheeta administration. Cheeta pays your institution this fee under Payouts.")} />
+      <CardHeader title={tr("Application fee")} description={tr("Paid to Cheeta AOSA and approved by Cheeta administration. Cheeta pays your institution this fee under Payouts; confirm below once you have received it.")} />
       <DescriptionList
         items={[
           { label: tr("Bank code"), value: <span className="font-mono">{p.bankCode}</span> },
@@ -315,8 +335,65 @@ function PaymentPanel({ app }: { app: ReviewApplication }) {
           { label: tr("Payment reference"), value: <span className="font-mono">{p.reference}</span> },
           { label: tr("Paid on"), value: formatDate(p.paidAt) },
           { label: tr("Status"), value: <ToneBadge tone="success">{tr("Approved by Cheeta")}</ToneBadge> },
+          {
+            label: tr("Your confirmation"),
+            value: (
+              <div>
+                <ToneBadge tone={confirmationTone(v.status)}>{confirmationText(tr, v.status, v.institution)}</ToneBadge>
+                {v.status !== "PENDING" && (v.by || v.at) && (
+                  <p className="mt-1 text-xs text-[var(--color-ink-faint)]">
+                    {[v.by, v.at ? formatDateTime(v.at) : null].filter(Boolean).join(" · ")}
+                  </p>
+                )}
+                {v.status === "NOT_RECEIVED" && v.note && <p className="mt-1 text-sm text-[var(--color-danger-strong)]">“{v.note}”</p>}
+              </div>
+            ),
+          },
         ]}
       />
+      {v.status !== "VERIFIED" && <p className="border-t border-[var(--color-line)] px-5 py-3 text-sm text-[var(--color-ink-soft)]">{tr("You can't acknowledge this application until you have confirmed that you received this payment from Cheeta AOSA. It can be done before or after the applicant submits.")}</p>}
+      {may?.allowed ? (
+        <div className="border-t border-[var(--color-line)] px-5 py-4">
+          {reporting ? (
+            <div className="space-y-3">
+              <Field label={tr("What is wrong?")} required error={error ?? undefined}>
+                <TextArea rows={3} value={note} maxLength={500} onChange={(e) => setNote(e.target.value)} placeholder={tr("e.g. The amount has not reached our account.")} />
+              </Field>
+              <div className="flex flex-wrap gap-2">
+                <PrimaryButton type="button" disabled={busy} onClick={() => void act("not_received")}>
+                  {busy ? tr("Sending…") : tr("Report not received")}
+                </PrimaryButton>
+                <SecondaryButton type="button" disabled={busy} onClick={() => (setReporting(false), setError(null))}>
+                  {tr("Cancel")}
+                </SecondaryButton>
+              </div>
+            </div>
+          ) : (
+            <>
+              <div className="flex flex-wrap items-center gap-3">
+                {v.status !== "VERIFIED" && (
+                  <PrimaryButton type="button" disabled={busy} onClick={() => void act("verify")}>
+                    {busy ? tr("Confirming…") : tr("Confirm payment received")}
+                  </PrimaryButton>
+                )}
+                {v.status !== "NOT_RECEIVED" && (
+                  <button type="button" onClick={() => setReporting(true)} className="text-sm text-[var(--color-ink)] underline underline-offset-4">
+                    {v.status === "VERIFIED" ? tr("Change to not received") : tr("Not received")}
+                  </button>
+                )}
+              </div>
+              {error && (
+                <div className="mt-3">
+                  <FormError>{error}</FormError>
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      ) : (
+        may?.reason &&
+        v.status !== "VERIFIED" && <p className="border-t border-[var(--color-line)] px-5 py-3 text-sm text-[var(--color-ink-soft)]">{tr(may.reason)}</p>
+      )}
     </Card>
   );
 }

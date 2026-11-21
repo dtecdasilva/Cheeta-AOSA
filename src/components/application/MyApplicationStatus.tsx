@@ -6,6 +6,8 @@ import { Card } from "@/components/ui";
 import { FormError, PrimaryButton, SecondaryButton } from "@/components/Form";
 import { StatusBadge } from "@/components/StatusBadge";
 import { useMyApplications, type HistoryEntry, type MyApplication } from "@/lib/applications/api";
+import { ToneBadge } from "@/components/admin/ui";
+import { confirmationText, confirmationTone } from "@/lib/payments/confirmation";
 import { formatDate, formatDateTime } from "@/lib/utils";
 import { useT } from "@/lib/i18n/client";
 
@@ -147,11 +149,16 @@ function ApplicationCard({ app, respond }: { app: MyApplication; respond: (decis
         )}
         {error && <FormError>{tr(error)}</FormError>}
         {app.institutionPaymentCheck && (
-          <p className="text-sm text-[var(--color-ink-soft)]">
-            {app.institutionPaymentCheck.result === "VERIFIED"
-              ? tr("{name} has confirmed it received your application fee.", { name: tr(app.institution.name) })
-              : tr("{name} couldn't find your payment in its account. Cheeta administration is looking into it.", { name: tr(app.institution.name) })}
-          </p>
+          <div className="space-y-1.5">
+            <ToneBadge tone={confirmationTone(app.institutionPaymentCheck.result)}>{confirmationText(tr, app.institutionPaymentCheck.result, tr(app.institution.name))}</ToneBadge>
+            <p className="text-sm text-[var(--color-ink-soft)]">
+              {app.institutionPaymentCheck.result === "VERIFIED"
+                ? tr("{name} has confirmed it received your application fee.", { name: tr(app.institution.name) })
+                : app.institutionPaymentCheck.result === "NOT_RECEIVED"
+                  ? tr("{name} couldn't find your payment in its account. Cheeta administration is looking into it.", { name: tr(app.institution.name) })
+                  : tr("{name} still has to confirm that it received your payment before it can acknowledge your application. You don't need to do anything.", { name: tr(app.institution.name) })}
+            </p>
+          </div>
         )}
         {app.comments.length > 0 && (
           <div>

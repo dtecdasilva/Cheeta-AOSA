@@ -8,6 +8,7 @@ import { DateRangeFilter, FilterBar, FilterSelect, Pager, ResultCount, SearchFie
 import { useMoneyFormat } from "@/lib/currency/useCurrencies";
 import { EMPTY_RANGE, type DateRange } from "@/lib/admin/filters";
 import { useOptions } from "@/lib/institution/api";
+import { confirmationText, confirmationTone } from "@/lib/payments/confirmation";
 import { VERIFICATION_META, usePaymentRecords, type Decision, type PaymentFilters, type PaymentRecord } from "@/lib/payments/records";
 import { formatDate, formatDateTime } from "@/lib/utils";
 import { useT } from "@/lib/i18n/client";
@@ -28,7 +29,7 @@ type Pending = { id: string; action: "approve" | "reject" | "reopen" } | null;
 type Reason = { id: string; label: string; attrs: { appliesTo?: string } };
 
 const OTHER = "other";
-const NO_FILTERS: PaymentFilters = { approval: "AWAITING", institutionId: "", method: "", from: "", to: "", q: "" };
+const NO_FILTERS: PaymentFilters = { approval: "AWAITING", confirmation: "", institutionId: "", method: "", from: "", to: "", q: "" };
 
 export function PaymentVerificationDesk() {
   const tr = useT();
@@ -133,6 +134,17 @@ export function PaymentVerificationDesk() {
         >
           <SearchField value={search} onChange={setSearch} placeholder={tr("Applicant, application, payment reference or bank code")} />
           <FilterSelect label={tr("Verification")} value={filters.approval} onChange={(approval) => filter({ approval })} options={Object.entries(VERIFICATION_META).map(([value, m]) => ({ value, label: m.label }))} />
+          <FilterSelect
+            label={tr("Institution's confirmation")}
+            value={filters.confirmation}
+            // It only applies to approved payments, so choosing one shows those.
+            onChange={(confirmation) => filter({ confirmation, ...(confirmation ? { approval: "APPROVED" } : {}) })}
+            options={[
+              { value: "PENDING", label: tr("Awaiting the institution") },
+              { value: "VERIFIED", label: tr("Verified by the institution") },
+              { value: "NOT_RECEIVED", label: tr("Not received by the institution") },
+            ]}
+          />
           <FilterSelect label={tr("Institution")} value={filters.institutionId} onChange={(institutionId) => filter({ institutionId })} options={(summary?.institutions ?? []).map((i) => ({ value: i.id, label: i.name }))} />
           <FilterSelect label={tr("Method")} value={filters.method} onChange={(method) => filter({ method })} options={(summary?.methods ?? []).map((m) => ({ value: m.id, label: m.label }))} />
           <DateRangeFilter value={range} onChange={(r) => filter({ from: r.from, to: r.to })} label={tr("Recorded")} />
@@ -228,6 +240,13 @@ export function PaymentVerificationDesk() {
                   <Td>
                     <ToneBadge tone={meta.tone}>{tr(meta.label)}</ToneBadge>
                     {p.bankCode && <p className="mt-1 whitespace-nowrap font-mono text-xs text-[var(--color-ink)]">{p.bankCode}</p>}
+                    {p.institutionConfirmation && (
+                      <div className="mt-1.5">
+                        <ToneBadge tone={confirmationTone(p.institutionConfirmation.status)}>{confirmationText(tr, p.institutionConfirmation.status, p.institutionName)}</ToneBadge>
+                        {p.institutionConfirmation.status === "NOT_RECEIVED" && p.institutionConfirmation.note && <p className="mt-1 max-w-[16rem] whitespace-normal text-xs text-[var(--color-danger-strong)]">“{p.institutionConfirmation.note}”</p>}
+                        {p.institutionConfirmation.at && p.institutionConfirmation.status !== "PENDING" && <p className="mt-0.5 text-xs text-[var(--color-ink-faint)]">{formatDate(p.institutionConfirmation.at)}</p>}
+                      </div>
+                    )}
                     {p.verifiedAt && (
                       <p className="mt-0.5 text-xs text-[var(--color-ink-faint)]">
                         {p.verifiedBy?.name ? tr("By {name}, ", { name: tr(p.verifiedBy.name) }) : ""}

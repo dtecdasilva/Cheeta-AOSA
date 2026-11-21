@@ -1,13 +1,15 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Lock, Search } from "lucide-react";
 import { EmptyState, TableFrame, Td, Th } from "@/components/ui";
-import { FormError, TextInput } from "@/components/Form";
+import { Field, FormError, TextArea, TextInput } from "@/components/Form";
 import { FilterBar, FilterSelect, Pager, ResultCount, SearchField, StatStrip, ToneBadge } from "@/components/admin/ui";
 import { useMoneyFormat } from "@/lib/currency/useCurrencies";
 import { BANK_CODE_HINT, normalizeBankCode } from "@/lib/payments/privacy";
 import { findByBankCode, useInstitutionFees, type InstitutionFee } from "@/lib/payments/records";
+import { confirmPayment, confirmationText, confirmationTone } from "@/lib/payments/confirmation";
+import { useAuth } from "@/context/AuthContext";
 import { buttonClass } from "@/lib/ui/button";
 import { formatDate } from "@/lib/utils";
 import { useT } from "@/lib/i18n/client";
@@ -19,8 +21,12 @@ type PaidFee = Extract<InstitutionFee, { state: "PAID" }>;
  * /api/institution/fee-payments. The server sends only what the
  * institution may know: an applicant whose payment Cheeta administration
  * has approved, by name and bank code with the institution's own fee; and
- * for anyone still being checked, a masked name and nothing else. The
- * institution doesn't verify payments, so there is nothing to act on here.
+ * for anyone still being checked, a masked name and nothing else.
+ *
+ * Cheeta pays the institution, and the institution confirms here that it has
+ * received each applicant's payment ("Verified by <institution>"). That can be
+ * done before or after the applicant submits, but an application can't be
+ * acknowledged until it has been.
  */
 export function InstitutionApplicationFees() {
   const tr = useT();
@@ -28,8 +34,25 @@ export function InstitutionApplicationFees() {
   const [search, setSearch] = useState("");
   const [q, setQ] = useState("");
   const [state, setState] = useState("");
+  const [confirmation, setConfirmation] = useState("");
   const [page, setPage] = useState(1);
-  const { fees, summary, total, pages, error } = useInstitutionFees({ state, q }, page);
+  const { fees, summary, total, pages, error, reload } = useInstitutionFees({ state, confirmation, q }, page);
+  const { user } = useAuth();
+  const institutionName = user?.institutionName ?? tr("your institution");
+  const [working, setWorking] = useState<string | null>(null);
+  const [notice, setNotice] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
+  const [reporting, setReporting] = useState<PaidFee | null>(null);
+
+  async function confirm(fee: PaidFee) {
+    setWorking(fee.id);
+    setNotice(null);
+    const r = await confirmPayment(fee.id, "verify");
+    setWorking(null);
+    if (r.ok) {
+      setNotice({ tone: "ok", text: tr("Payment confirmed for {name}.", { name: fee.displayName }) });
+      reload();
+    } else setNotice({ tone: "error", text: tr(r.error) });
+  }
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -44,10 +67,11 @@ export function InstitutionApplicationFees() {
   return (
     <>
       <StatStrip
-        columns={3}
+        columns={4}
         stats={[
           { label: tr("Not paid"), value: summary?.awaiting ?? "…", detail: tr("Being checked by AOSA") },
           { label: tr("Paid"), value: summary?.paid ?? "…", detail: tr("Approved by AOSA") },
+          { label: tr("To confirm"), value: summary?.toConfirm ?? "…", detail: tr("Waiting for you to confirm receipt") },
           { label: tr("Application fees approved"), value: summary ? money(summary.applicationFees, summary.currency) : "…" },
         ]}
       />
@@ -56,10 +80,11 @@ export function InstitutionApplicationFees() {
       </div>
       <div className="mt-6">
         <FilterBar
-          active={!!(search || state)}
+          active={!!(search || state || confirmation)}
           onClear={() => {
             setSearch("");
             setState("");
+            setConfirmation("");
             setPage(1);
           }}
         >
@@ -73,12 +98,27 @@ export function InstitutionApplicationFees() {
               { value: "PAID", label: tr("Paid") },
             ]}
           />
+          <FilterSelect
+            label={tr("Your confirmation")}
+            value={confirmation}
+            onChange={(v) => (setConfirmation(v), setPage(1))}
+            options={[
+              { value: "PENDING", label: tr("To confirm") },
+              { value: "VERIFIED", label: tr("Confirmed") },
+              { value: "NOT_RECEIVED", label: tr("Reported not received") },
+            ]}
+          />
         </FilterBar>
       </div>
       {error && (
         <div className="mt-4">
           <FormError>{tr(error)}</FormError>
         </div>
+      )}
+      {notice && (
+        <p role="status" className={`mt-4 rounded-lg border px-3 py-2 text-sm ${notice.tone === "ok" ? "border-[var(--color-line)] bg-[var(--color-paper)] text-[var(--color-ink)]" : "border-[var(--color-danger)] text-[var(--color-danger-strong)]"}`}>
+          {notice.text}
+        </p>
       )}
       <ResultCount shown={total} total={all} noun={tr("applicants")} />
       {!fees ? (
@@ -95,6 +135,10 @@ export function InstitutionApplicationFees() {
               <Th>{tr("Bank code")}</Th>
               <Th className="text-right">{tr("Application fee")}</Th>
               <Th>{tr("Approved")}</Th>
+              <Th>{tr("Your confirmation")}</Th>
+              <Th>
+                <span className="sr-only">{tr("Actions")}</span>
+              </Th>
             </tr>
           </thead>
           <tbody>
@@ -107,7 +151,7 @@ export function InstitutionApplicationFees() {
                       {tr(fee.displayName)}
                     </span>
                   </Td>
-                  <Td colSpan={5}>
+                  <Td colSpan={7}>
                     <ToneBadge tone="info">{tr("Not paid")}</ToneBadge>
                   </Td>
                 </tr>
@@ -124,6 +168,25 @@ export function InstitutionApplicationFees() {
                   <Td className="whitespace-nowrap font-mono text-xs text-[var(--color-ink)]">{fee.bankCode}</Td>
                   <Td className="whitespace-nowrap text-right tabular-nums">{money(fee.applicationFee, fee.currency)}</Td>
                   <Td className="whitespace-nowrap">{formatDate(fee.approvedAt)}</Td>
+                  <Td>
+                    <ToneBadge tone={confirmationTone(fee.confirmation.status)}>{confirmationText(tr, fee.confirmation.status, institutionName)}</ToneBadge>
+                    {fee.confirmation.status === "NOT_RECEIVED" && fee.confirmation.note && <p className="mt-1 max-w-[14rem] whitespace-normal text-xs text-[var(--color-danger-strong)]">“{fee.confirmation.note}”</p>}
+                    {fee.confirmation.at && fee.confirmation.status !== "PENDING" && <p className="mt-0.5 text-xs text-[var(--color-ink-faint)]">{formatDate(fee.confirmation.at)}</p>}
+                  </Td>
+                  <Td className="whitespace-nowrap">
+                    <div className="flex flex-col items-start gap-1.5">
+                      {fee.confirmation.status !== "VERIFIED" && (
+                        <button type="button" disabled={working === fee.id} onClick={() => void confirm(fee)} className={buttonClass("primary")}>
+                          {working === fee.id ? tr("Confirming…") : tr("Confirm received")}
+                        </button>
+                      )}
+                      {fee.confirmation.status !== "NOT_RECEIVED" && (
+                        <button type="button" onClick={() => setReporting(fee)} className="text-sm text-[var(--color-ink)] underline underline-offset-4">
+                          {fee.confirmation.status === "VERIFIED" ? tr("Change to not received") : tr("Not received")}
+                        </button>
+                      )}
+                    </div>
+                  </Td>
                 </tr>
               )
             )}
@@ -131,7 +194,83 @@ export function InstitutionApplicationFees() {
         </TableFrame>
       )}
       <Pager page={page} pages={pages} setPage={setPage} />
+      <NotReceivedDialog
+        key={reporting?.id ?? "none"}
+        fee={reporting}
+        onClose={() => setReporting(null)}
+        onDone={(name) => {
+          setReporting(null);
+          setNotice({ tone: "ok", text: tr("Reported to Cheeta AOSA: payment not received for {name}.", { name }) });
+          reload();
+        }}
+      />
     </>
+  );
+}
+
+/**
+ * Reporting that a payment Cheeta approved hasn't reached the institution.
+ * Cheeta is told, and the application can't be acknowledged until it has been
+ * sorted out and confirmed. A reason is required.
+ */
+function NotReceivedDialog({ fee, onClose, onDone }: { fee: PaidFee | null; onClose: () => void; onDone: (name: string) => void }) {
+  const tr = useT();
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [note, setNote] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    const d = dialog.current;
+    if (!d) return;
+    if (fee && !d.open) d.showModal();
+    if (!fee && d.open) d.close();
+  }, [fee]);
+
+  async function submit() {
+    if (!fee) return;
+    if (!note.trim()) return setError(tr("Say what is wrong with the payment."));
+    setBusy(true);
+    setError(null);
+    const r = await confirmPayment(fee.id, "not_received", note.trim());
+    setBusy(false);
+    if (r.ok) onDone(fee.displayName);
+    else setError(tr(r.error));
+  }
+
+  return (
+    <dialog ref={dialog} aria-labelledby="not-received-title" onClose={onClose} className="m-auto w-[calc(100%-2rem)] max-w-md rounded-2xl border border-[var(--color-line)] bg-[var(--color-surface)] p-0 text-[var(--color-ink)] shadow-xl backdrop:bg-black/40">
+      {fee && (
+        <form
+          className="p-5 sm:p-6"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void submit();
+          }}
+        >
+          <h2 id="not-received-title" className="font-semibold tracking-tight text-lg">
+            {tr("Payment not received")}
+          </h2>
+          <p className="mt-1 text-sm text-[var(--color-ink-soft)]">
+            {fee.displayName} · {fee.applicationReference}
+          </p>
+          <p className="mt-3 text-sm text-[var(--color-ink-soft)]">{tr("Cheeta AOSA will be told. You can't acknowledge this application until the payment has been sorted out and you have confirmed that you received it.")}</p>
+          <div className="mt-4">
+            <Field label={tr("What is wrong?")} required error={error ?? undefined}>
+              <TextArea rows={3} value={note} maxLength={500} onChange={(e) => setNote(e.target.value)} placeholder={tr("e.g. The amount has not reached our account.")} />
+            </Field>
+          </div>
+          <div className="mt-5 flex justify-end gap-2">
+            <button type="button" onClick={onClose} disabled={busy} className={buttonClass("secondary")}>
+              {tr("Cancel")}
+            </button>
+            <button type="submit" disabled={busy} className={buttonClass("primary")}>
+              {busy ? tr("Sending…") : tr("Report not received")}
+            </button>
+          </div>
+        </form>
+      )}
+    </dialog>
   );
 }
 

@@ -121,8 +121,14 @@ async function present(user: PublicUser, app: LoadedApplication) {
       bankCode: p.bankCode,
     })),
     history: app.events.map((e) => ({ status: e.status, actor: e.actor, note: e.note, at: e.at })),
-    // The institution's own check that the fee reached its account, once it has made it.
-    institutionPaymentCheck: app.paymentVerification === "PENDING" ? null : { result: app.paymentVerification, note: app.paymentVerificationNote, at: app.paymentVerifiedAt },
+    // The institution's own confirmation that it received the payment from Cheeta: once Cheeta has approved the payment, it is
+    // either still to come (it can't acknowledge the application without it), or made.
+    institutionPaymentCheck:
+      app.paymentVerification !== "PENDING"
+        ? { result: app.paymentVerification, note: app.paymentVerificationNote, at: app.paymentVerifiedAt }
+        : app.payments.some((p) => p.approval === "APPROVED")
+          ? { result: "PENDING" as const, note: "", at: null }
+          : null,
     // Comments the institution chose to share with the applicant; its internal ones never leave the institution.
     comments: app.comments.filter((c) => c.visibleToApplicant).map((c) => ({ id: c.id, body: c.body, at: c.createdAt })),
     readiness: await readiness(db, app, { resubmission: submission.mode === "resubmit" }),

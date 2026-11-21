@@ -77,8 +77,8 @@ export interface MyApplication {
   payments: { id: string; approval: "AWAITING" | "APPROVED" | "REJECTED"; amount: number; currency: string; bankCode: string | null; paidAt: string; rejectionReason: string | null; reference: string }[];
   /** Every status the application has been through, oldest first. */
   history: HistoryEntry[];
-  /** The institution's own check that the fee reached its account, once it has made it. */
-  institutionPaymentCheck: { result: "VERIFIED" | "NOT_RECEIVED"; note: string; at: string } | null;
+  /** The institution's own confirmation that it received the payment from Cheeta, once Cheeta has approved it: still to come, or made. */
+  institutionPaymentCheck: { result: "PENDING" | "VERIFIED" | "NOT_RECEIVED"; note: string; at: string | null } | null;
   /** The place offered by deliberation, if there is one, and its letter. */
   admission: {
     admissionNumber: string;
