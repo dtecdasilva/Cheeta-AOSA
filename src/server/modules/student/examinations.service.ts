@@ -1,13 +1,14 @@
 import "server-only";
-import { and, asc, count, eq, inArray } from "drizzle-orm";
+import { and, asc, count, eq, inArray, isNotNull } from "drizzle-orm";
 import type { PublicUser } from "@/lib/auth/users";
 import { buildExamConfigurationData, computeResult, EXAM_PARAM_CATEGORIES, toExamConfiguration, type ExamConfiguration, type ExamConfigurationData, type ExamParam } from "@/lib/examination/config";
 import type { ExaminationView, ResultView } from "@/lib/examination/records";
 import { validateExamination, validateResult, type ExaminationInput, type ResultInput } from "@/lib/examination/validation";
 import { getDb, type Executor } from "@/server/db/client";
-import { examinationRecords, examinationResults, examinationSittings, parameters } from "@/server/db/schema";
+import { applicationInstitutions, applications, examinationRecords, examinationResults, examinationSittings, parameters } from "@/server/db/schema";
 import { newId } from "@/server/db/ids";
 import { audit } from "@/server/audit/audit";
+import { notify } from "@/server/notifications/notifications.service";
 import { BadRequestError, ConflictError, NotFoundError, ValidationError } from "@/server/http/errors";
 
 /**
@@ -58,7 +59,14 @@ function readExamination(body: unknown): ExaminationInput {
     qualification: str(input.qualification),
     sittings: sittings.map((raw) => {
       const s = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
-      return { examinationYear: str(s.examinationYear), candidateNumber: str(s.candidateNumber), centreNumber: str(s.centreNumber) };
+      const pending = s.resultsStatus === "PENDING";
+      return {
+        examinationYear: str(s.examinationYear),
+        candidateNumber: str(s.candidateNumber),
+        centreNumber: str(s.centreNumber),
+        resultsStatus: pending ? ("PENDING" as const) : ("RELEASED" as const),
+        resultsExpectedOn: pending ? str(s.resultsExpectedOn) : "",
+      };
     }),
   };
 }
@@ -101,7 +109,7 @@ export async function loadExaminations(db: Executor, userId: string, onlyId?: st
     qualification: r.examTypeId,
     sittings: sittings
       .filter((s) => s.examinationRecordId === r.id)
-      .map((s) => ({ id: s.id, sittingNo: s.sittingNo, examinationYear: String(s.year), candidateNumber: s.candidateNumber, centreNumber: s.centreNumber, resultCount: resultsAt.get(s.id) ?? 0 })),
+      .map((s) => ({ id: s.id, sittingNo: s.sittingNo, examinationYear: String(s.year), candidateNumber: s.candidateNumber, centreNumber: s.centreNumber, resultCount: resultsAt.get(s.id) ?? 0, resultsStatus: s.resultsStatus, resultsExpectedOn: s.resultsExpectedOn ?? null })),
     createdAt: r.createdAt.toISOString(),
     updatedAt: r.updatedAt.toISOString(),
   }));
@@ -126,7 +134,13 @@ export async function getExamination(user: PublicUser, id: string): Promise<Exam
   return record;
 }
 
-const sittingRow = (s: ExaminationInput["sittings"][number]) => ({ year: Number(s.examinationYear), candidateNumber: s.candidateNumber, centreNumber: s.centreNumber });
+const sittingRow = (s: ExaminationInput["sittings"][number]) => ({
+  year: Number(s.examinationYear),
+  candidateNumber: s.candidateNumber,
+  centreNumber: s.centreNumber,
+  resultsStatus: s.resultsStatus === "PENDING" ? ("PENDING" as const) : ("RELEASED" as const),
+  resultsExpectedOn: s.resultsStatus === "PENDING" && s.resultsExpectedOn ? s.resultsExpectedOn : null,
+});
 
 async function createExaminationNow(user: PublicUser, body: unknown): Promise<ExaminationView> {
   const input = readExamination(body);
@@ -172,6 +186,9 @@ async function updateExaminationNow(user: PublicUser, id: string, body: unknown)
     if (dropped.length) await tx.delete(examinationSittings).where(inArray(examinationSittings.id, dropped.map((s) => s.id)));
     for (const [i, s] of input.sittings.entries()) {
       const current = existing.sittings[i];
+      if (s.resultsStatus === "PENDING" && current && current.resultCount > 0) {
+        throw new ValidationError({ [`sittings.${i}.resultsStatus`]: "This sitting already has results recorded, so it isn't waiting for them." });
+      }
       if (current) await tx.update(examinationSittings).set(sittingRow(s)).where(eq(examinationSittings.id, current.id));
       else await tx.insert(examinationSittings).values({ id: newId("sit"), examinationRecordId: id, sittingNo: i + 1, ...sittingRow(s) });
     }
@@ -232,6 +249,37 @@ async function ownSitting(tx: Executor, userId: string, sittingId: string) {
   return row;
 }
 
+/**
+ * The first result recorded at a sitting that was waiting for results ends the wait: the sitting becomes
+ * RELEASED and every institution holding a submitted application from this applicant is told.
+ */
+async function releaseIfPending(tx: Executor, user: PublicUser, sittingId: string) {
+  const [sitting] = await tx.select().from(examinationSittings).where(and(eq(examinationSittings.id, sittingId), eq(examinationSittings.resultsStatus, "PENDING"))).limit(1);
+  if (!sitting) return;
+  const [after] = await tx
+    .update(examinationSittings)
+    .set({ resultsStatus: "RELEASED", resultsExpectedOn: null, resultsReleasedAt: new Date() })
+    .where(eq(examinationSittings.id, sittingId))
+    .returning();
+  await audit(tx, { action: "release", entityType: "examination-sitting", entityId: sittingId, before: sitting, after });
+  const held = await tx
+    .select({ id: applicationInstitutions.id, institutionId: applicationInstitutions.institutionId, reference: applicationInstitutions.reference })
+    .from(applicationInstitutions)
+    .innerJoin(applications, eq(applications.id, applicationInstitutions.applicationId))
+    .where(and(eq(applications.applicantId, user.id), isNotNull(applicationInstitutions.submittedAt)));
+  for (const a of held) {
+    await notify(tx, {
+      audience: "institution",
+      institutionId: a.institutionId,
+      category: "APPLICATION",
+      title: "Examination results received",
+      summary: `${a.reference}: the applicant has now added examination results that were pending.`,
+      reference: a.reference,
+      action: { label: "Open application", href: `/institution/applications/${a.id}` },
+    });
+  }
+}
+
 async function assertResultNotDuplicate(tx: Executor, input: ResultInput, exceptId?: string) {
   const [other] = await tx
     .select({ id: examinationResults.id })
@@ -274,6 +322,7 @@ async function createResultNow(user: PublicUser, body: unknown): Promise<ResultV
       .values({ id: newId("res"), userId: user.id, sittingId: sitting.id, examTypeId: sitting.examTypeId, subject: input.subject, value: input.value, resultTypeId: input.resultTypeId || null })
       .returning();
     await audit(tx, { action: "create", entityType: "examination-result", entityId: row.id, before: null, after: row });
+    await releaseIfPending(tx, user, sitting.id);
     return toResult(row, sitting.examinationId, config);
   });
 }
@@ -295,6 +344,7 @@ async function updateResultNow(user: PublicUser, id: string, body: unknown): Pro
       .where(own)
       .returning();
     await audit(tx, { action: "update", entityType: "examination-result", entityId: id, before: existing, after: row });
+    await releaseIfPending(tx, user, sitting.id);
     return toResult(row, sitting.examinationId, config);
   });
 }

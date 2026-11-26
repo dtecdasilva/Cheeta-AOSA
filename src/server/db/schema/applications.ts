@@ -1,4 +1,4 @@
-import { boolean, check, index, integer, jsonb, numeric, pgTable, smallint, text, uniqueIndex } from "drizzle-orm/pg-core";
+import { boolean, check, date, index, integer, jsonb, numeric, pgTable, smallint, text, uniqueIndex } from "drizzle-orm/pg-core";
 import { ALL_STATUSES } from "../../../lib/admin/status";
 import type { StepKey, StepStatus } from "../../../lib/types";
 import { id, oneOf, timestamps, ts } from "./_shared";
@@ -167,6 +167,10 @@ export const examinationSittings = pgTable(
     year: smallint("year").notNull(),
     candidateNumber: text("candidate_number").notNull(),
     centreNumber: text("centre_number").notNull(),
+    /** PENDING while the applicant is still waiting for this sitting's results. */
+    resultsStatus: text("results_status", { enum: ["RELEASED", "PENDING"] }).notNull().default("RELEASED"),
+    resultsExpectedOn: date("results_expected_on"),
+    resultsReleasedAt: ts("results_released_at"),
   },
   (t) => [uniqueIndex("examination_sittings_record_no_unique").on(t.examinationRecordId, t.sittingNo)]
 );

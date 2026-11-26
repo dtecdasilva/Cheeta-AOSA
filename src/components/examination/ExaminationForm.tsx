@@ -14,6 +14,12 @@ interface Sitting {
   examinationYear: string;
   candidateNumber: string;
   centreNumber: string;
+  /** True while the applicant is still waiting for this sitting's results. */
+  pending: boolean;
+  /** YYYY-MM-DD, optional. */
+  expectedOn: string;
+  /** Results already recorded, so the sitting can't be marked as waiting for them. */
+  resultCount: number;
 }
 
 type ExaminationRecord = ExaminationView;
@@ -27,7 +33,7 @@ function nextId(prefix: string) {
 }
 
 function blankSitting(): Sitting {
-  return { id: nextId("sitting"), examinationYear: "", candidateNumber: "", centreNumber: "" };
+  return { id: nextId("sitting"), examinationYear: "", candidateNumber: "", centreNumber: "", pending: false, expectedOn: "", resultCount: 0 };
 }
 
 export function ExaminationForm() {
@@ -95,7 +101,7 @@ export function ExaminationForm() {
     setJustAdded(null);
     setEditingId(record.id);
     setQualification(record.qualification);
-    setSittings(record.sittings.map((s) => ({ id: s.id, examinationYear: s.examinationYear, candidateNumber: s.candidateNumber, centreNumber: s.centreNumber })));
+    setSittings(record.sittings.map((s) => ({ id: s.id, examinationYear: s.examinationYear, candidateNumber: s.candidateNumber, centreNumber: s.centreNumber, pending: s.resultsStatus === "PENDING", expectedOn: s.resultsExpectedOn ?? "", resultCount: s.resultCount })));
     setFormOpen(true);
   }
 
@@ -149,7 +155,7 @@ export function ExaminationForm() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           qualification,
-          sittings: sittings.map((st) => ({ examinationYear: st.examinationYear, candidateNumber: st.candidateNumber, centreNumber: st.centreNumber })),
+          sittings: sittings.map((st) => ({ examinationYear: st.examinationYear, candidateNumber: st.candidateNumber, centreNumber: st.centreNumber, resultsStatus: st.pending ? "PENDING" : "RELEASED", resultsExpectedOn: st.pending ? st.expectedOn : "" })),
         }),
       });
       const data = await res.json();
@@ -250,6 +256,12 @@ export function ExaminationForm() {
                       <Link href={`${RESULTS_HREF}?examination=${encodeURIComponent(r.sittings[0]?.id ?? "")}`} className="whitespace-nowrap text-xs font-medium text-[var(--color-ink)] underline underline-offset-4">
                         {resultCount(r) === 0 ? tr("Add results") : `${resultCount(r)} recorded`}
                       </Link>
+                      {r.sittings.some((s) => s.resultsStatus === "PENDING") && (
+                        <span className="mt-1 block text-xs text-[var(--color-warning-strong,#92400e)]">
+                          {tr("Results pending")}
+                          {r.sittings.find((s) => s.resultsStatus === "PENDING" && s.resultsExpectedOn)?.resultsExpectedOn ? ` · ${r.sittings.find((s) => s.resultsStatus === "PENDING" && s.resultsExpectedOn)!.resultsExpectedOn}` : ""}
+                        </span>
+                      )}
                     </td>
                     <td className="px-5 py-3">
                       {confirmDeleteId === r.id ? (
@@ -384,6 +396,33 @@ export function ExaminationForm() {
                   </Field>
                 </div>
 
+                {/* An applicant who has sat the examination but has no results yet can still apply. */}
+                {sitting.resultCount === 0 && (
+                  <div className="mt-4 border-t border-[var(--color-line)] pt-4">
+                    <label className="flex items-start gap-2 text-sm text-[var(--color-ink)]">
+                      <input
+                        type="checkbox"
+                        className="mt-0.5 h-4 w-4"
+                        checked={sitting.pending}
+                        onChange={(e) => updateSitting(sitting.id, "pending", e.target.checked)}
+                      />
+                      <span>
+                        {tr("My results for this sitting are not released yet")}
+                        <span className="block text-xs text-[var(--color-ink-faint)]">
+                          {tr("You can still apply. Add the results as soon as you get them and the institutions will be told.")}
+                        </span>
+                      </span>
+                    </label>
+                    {sitting.pending && (
+                      <div className="mt-3 max-w-xs">
+                        <Field label={tr("Results expected on")} hint={tr("Optional")} error={errors[`sittings.${i}.resultsExpectedOn`]}>
+                          <TextInput type="date" value={sitting.expectedOn} onChange={(e) => updateSitting(sitting.id, "expectedOn", e.target.value)} />
+                        </Field>
+                      </div>
+                    )}
+                    {errors[`sittings.${i}.resultsStatus`] && <p className="mt-2 text-xs text-[var(--color-danger-strong)]">{tr(errors[`sittings.${i}.resultsStatus`])}</p>}
+                  </div>
+                )}
               </div>
             ))}
 

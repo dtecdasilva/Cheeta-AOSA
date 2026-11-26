@@ -567,6 +567,11 @@ function ApplicantDetails({ app }: { app: ReviewApplication }) {
         </Card>
         <Card padded={false}>
           <CardHeader title={tr("Examinations and results")} />
+          {app.resultsPending?.length ? (
+            <p role="status" className="border-b border-[var(--color-line)] bg-[var(--color-warning-soft,#fef3c7)] px-5 py-2.5 text-sm text-[var(--color-ink)]">
+              {tr("The applicant is still waiting for results: {list}. They will be told to you when they are added.", { list: app.resultsPending.map((p) => `${tr(p.qualification)} ${p.year}`).join(", ") })}
+            </p>
+          ) : null}
           {app.examinations?.length ? (
             <ul className="divide-y divide-[var(--color-line)]">
               {app.examinations.map((e) => (
@@ -577,7 +582,10 @@ function ApplicantDetails({ app }: { app: ReviewApplication }) {
                       <p className="text-xs text-[var(--color-ink-soft)]">
                         {tr("{year} · candidate {candidateNumber} · centre {centreNumber}", { year: s.year, candidateNumber: s.candidateNumber, centreNumber: s.centreNumber })}
                       </p>
-                      <p className="text-[var(--color-ink)]">{s.results.length ? s.results.map((r) => `${r.subject}: ${r.value}`).join(" · ") : tr("No results recorded")}</p>
+                      <p className="text-[var(--color-ink)]">
+                        {s.results.length ? s.results.map((r) => `${r.subject}: ${r.value}`).join(" · ") : s.resultsStatus === "PENDING" ? tr("Results pending") : tr("No results recorded")}
+                        {s.resultsStatus === "PENDING" && s.resultsExpectedOn ? ` (${tr("expected")} ${s.resultsExpectedOn})` : ""}
+                      </p>
                     </div>
                   ))}
                 </li>

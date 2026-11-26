@@ -36,6 +36,7 @@ export type ExamParamCategory =
   | "gce-al-subjects"
   | "gce-al-grades"
   | "bac-types"
+  | "primary-types"
   | "bepc-types"
   | "probatoire-types"
   | "result-types";
@@ -398,7 +399,7 @@ export const CATEGORY_DEFS: CategoryDef[] = [
     title: "Examination types",
     singular: "examination type",
     description:
-      "The examinations applicants can record: GCE Ordinary and Advanced Level, BEPC, Probatoire and Baccalauréat. Rename one, switch it off, or set how many sittings it allows. Each one's subjects, grades and types are in the lists below.",
+      "The examinations applicants can record: Primary school examinations, GCE Ordinary and Advanced Level, BEPC, Probatoire and Baccalauréat. Rename one, switch it off, or set how many sittings it allows. Each one's subjects, grades and types are in the lists below.",
     codeLabel: "Code",
     labelLabel: "Name",
     fields: [
@@ -414,7 +415,7 @@ export const CATEGORY_DEFS: CategoryDef[] = [
       },
     ],
     columns: ["defaultSittings", "maxSittings"],
-    usedIn: "Student Examinations and Results forms. The codes are fixed: GCE_OL, GCE_AL, BEPC, PROBATOIRE and BAC.",
+    usedIn: "Student Examinations and Results forms. The codes are fixed: PRIMARY, GCE_OL, GCE_AL, BEPC, PROBATOIRE and BAC.",
   },
   {
     key: "gce-ol-subjects",
@@ -471,6 +472,18 @@ export const CATEGORY_DEFS: CategoryDef[] = [
     singular: "BAC type",
     description: "Baccalauréat series, each with its own subjects and scoring.",
     codeLabel: "Series",
+    labelLabel: "Name",
+    fields: seriesFields,
+    columns: ["subjects", "passMark"],
+    usedIn: "The qualification list on student forms. Each active type appears as its own option.",
+  },
+  {
+    key: "primary-types",
+    group: "examination",
+    title: "Primary school examination types",
+    singular: "Primary examination",
+    description: "Primary-level examinations (FSLC, Common Entrance, CEP), each with its own subjects and scoring. Secondary schools ask for these.",
+    codeLabel: "Code",
     labelLabel: "Name",
     fields: seriesFields,
     columns: ["subjects", "passMark"],
@@ -727,6 +740,7 @@ function seedParameters(): ParamItem[] {
 
   // GCE Ordinary Level
   // Examination types (the families the lists below belong to) and their sittings
+  p("examination-types", "PRIMARY", "Primary school examinations", { attrs: { defaultSittings: 1, maxSittings: 2 } });
   p("examination-types", "GCE_OL", "GCE Ordinary Level", { attrs: { defaultSittings: 1, maxSittings: 3 } });
   p("examination-types", "GCE_AL", "GCE Advanced Level", { attrs: { defaultSittings: 1, maxSittings: 3 } });
   p("examination-types", "BEPC", "BEPC", { attrs: { defaultSittings: 1, maxSittings: 2 } });
@@ -782,6 +796,11 @@ function seedParameters(): ParamItem[] {
   p("probatoire-types", "D", "Probatoire D — Mathématiques et sciences de la vie", { attrs: series([...probCore, "Mathematics", "Physics", "Chemistry", "Biology"]) });
   p("probatoire-types", "E", "Probatoire E — Mathématiques et techniques", { attrs: series([...probCore, "Mathematics", "Physics", "Technology"]), inactive: true });
   p("probatoire-types", "TI", "Probatoire TI — Technologies de l'information", { attrs: series([...probCore, "Mathematics", "Physics", "Computer Science"]) });
+
+  const primary = (subjects: string[], max: number, pass: number) => ({ subjects, maxScore: max, passMark: pass, maxSittings: 2 });
+  p("primary-types", "FSLC", "First School Leaving Certificate (FSLC)", { attrs: primary(["English Language", "Mathematics", "Science", "Social Studies"], 100, 50) });
+  p("primary-types", "CE", "Common Entrance", { attrs: primary(["English Language", "Mathematics", "General Paper"], 100, 50) });
+  p("primary-types", "CEP", "Certificat d'Études Primaires (CEP)", { attrs: primary(["French", "Mathematics", "Sciences", "Civic Education"], 20, 10) });
 
   const bepcSubjects = ["French", "English", "Mathematics", "History-Geography-Citizenship", "Physics-Chemistry-Technology", "Life and Earth Sciences"];
   p("bepc-types", "GEN", "BEPC — Enseignement général", { attrs: series(bepcSubjects) });

@@ -15,6 +15,10 @@ export interface SittingView {
   centreNumber: string;
   /** How many results have been recorded against this sitting. */
   resultCount: number;
+  /** PENDING while the applicant is waiting for this sitting's results. */
+  resultsStatus: "RELEASED" | "PENDING";
+  /** YYYY-MM-DD, when the applicant said the results are due. */
+  resultsExpectedOn: string | null;
 }
 
 export interface ExaminationView extends Pick<ExaminationInput, "qualification"> {

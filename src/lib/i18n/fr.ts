@@ -3854,4 +3854,12 @@ export const FR: Record<string, string> = {
  "Verified by the institution": "Vérifié par l'établissement",
  "Not received by the institution": "Non reçu par l'établissement",
  "{name} still has to confirm that it received your payment before it can acknowledge your application. You don't need to do anything.": "{name} doit encore confirmer qu'il a reçu votre paiement avant de pouvoir accuser réception de votre candidature. Vous n'avez rien à faire.",
+ "Results pending": "Résultats en attente",
+ "expected": "attendus le",
+ "The applicant is still waiting for results: {list}. They will be told to you when they are added.": "Le candidat attend encore des résultats : {list}. Vous en serez informé dès qu'ils seront ajoutés.",
+ "My results for this sitting are not released yet": "Mes résultats pour cette session ne sont pas encore publiés",
+ "You can still apply. Add the results as soon as you get them and the institutions will be told.": "Vous pouvez quand même postuler. Ajoutez les résultats dès que vous les recevez ; les établissements en seront informés.",
+ "Results expected on": "Résultats attendus le",
+ "Primary school examinations": "Examens du primaire",
+ "This sitting already has results recorded, so it isn't waiting for them.": "Cette session a déjà des résultats enregistrés ; elle n'attend donc plus de résultats.",
 };

@@ -18,7 +18,7 @@ import { sortParams, type ExamParamCategory, type ParamItem } from "@/lib/admin/
 
 export type ResultMode = "grade" | "score";
 
-export type ExamFamily = "GCE_OL" | "GCE_AL" | "BEPC" | "PROBATOIRE" | "BAC";
+export type ExamFamily = "PRIMARY" | "GCE_OL" | "GCE_AL" | "BEPC" | "PROBATOIRE" | "BAC";
 
 export interface ExamTypeConfig {
   /** Stable id stored on the applicant's record. */
@@ -80,6 +80,7 @@ const FAMILIES: {
   subjects?: ExamParamCategory;
   grades?: ExamParamCategory;
 }[] = [
+  { family: "PRIMARY", label: "Primary school examinations", types: "primary-types" },
   { family: "GCE_OL", label: "GCE Ordinary Level", subjects: "gce-ol-subjects", grades: "gce-ol-grades" },
   { family: "GCE_AL", label: "GCE Advanced Level", subjects: "gce-al-subjects", grades: "gce-al-grades" },
   { family: "BEPC", label: "BEPC", types: "bepc-types" },

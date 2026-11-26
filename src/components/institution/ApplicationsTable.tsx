@@ -131,6 +131,7 @@ export default function ApplicationsTable({ fixedStatus, initialStatus }: { fixe
                   <Td>
                     <p className="text-[var(--color-ink)]">{tr(a.applicant)}</p>
                     <p className="text-xs text-[var(--color-ink-soft)]">{a.programName ?? tr("No program chosen")}</p>
+                    {"resultsPending" in a && a.resultsPending && <ToneBadge tone="amber">{tr("Results pending")}</ToneBadge>}
                   </Td>
                   <Td className="text-[var(--color-ink-soft)]">{a.submittedAt ? formatDate(a.submittedAt) : "—"}</Td>
                   <Td>

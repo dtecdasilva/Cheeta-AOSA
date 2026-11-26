@@ -152,6 +152,8 @@ export interface ReadinessCheck {
   label: string;
   ok: boolean;
   detail: string;
+  /** The check passes because results are still awaited, not because they are recorded. */
+  pending?: boolean;
 }
 
 /**
@@ -183,7 +185,15 @@ export async function readiness(db: Executor, app: LoadedApplication, opts: { re
 
   // Examinations and their results: at least one examination, and a result recorded for each.
   const examName = (id: string) => examConfig.types.find((t) => t.id === id)?.qualification ?? id;
-  const withoutResults = examinations.filter((e) => !e.sittings.some((s) => s.resultCount > 0));
+  // An examination whose results are still awaited counts: the applicant can apply now and add them when they are out.
+  const waitingOnResults = examinations.filter((e) => e.sittings.some((s) => s.resultsStatus === "PENDING"));
+  const withoutResults = examinations.filter((e) => !e.sittings.some((s) => s.resultCount > 0 || s.resultsStatus === "PENDING"));
+  const awaitingText = waitingOnResults
+    .map((e) => {
+      const due = e.sittings.find((s) => s.resultsStatus === "PENDING" && s.resultsExpectedOn)?.resultsExpectedOn;
+      return `${examName(e.qualification)}${due ? ` (expected ${due})` : ""}`;
+    })
+    .join(", ");
   const resultCount = examinations.reduce((sum, e) => sum + e.sittings.reduce((n, s) => n + s.resultCount, 0), 0);
 
   // The institution: still taking applications, for the intake this application is for.
@@ -241,7 +251,14 @@ export async function readiness(db: Executor, app: LoadedApplication, opts: { re
       key: "results",
       label: "Results",
       ok: examinations.length > 0 && withoutResults.length === 0,
-      detail: !examinations.length ? "Add an examination first, then its results." : withoutResults.length ? `No results yet for: ${withoutResults.map((e) => examName(e.qualification)).join(", ")}` : `${resultCount} result${resultCount === 1 ? "" : "s"} recorded`,
+      pending: waitingOnResults.length > 0,
+      detail: !examinations.length
+        ? "Add an examination first, then its results."
+        : withoutResults.length
+          ? `No results yet for: ${withoutResults.map((e) => examName(e.qualification)).join(", ")}. If they are not out yet, mark the examination as results not yet released.`
+          : waitingOnResults.length
+            ? `Results pending for: ${awaitingText}. Add them when they are out.`
+            : `${resultCount} result${resultCount === 1 ? "" : "s"} recorded`,
     },
     {
       key: "institution",

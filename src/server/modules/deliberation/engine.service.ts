@@ -4,7 +4,7 @@ import { z } from "zod";
 import { evaluate, inScope, type Condition, type Criterion, type Outcome, type ProgramFacts, type RuleScope } from "@/lib/admission/rules";
 import type { PublicUser } from "@/lib/auth/users";
 import { getDb, type Executor } from "@/server/db/client";
-import { admissionRuleVersions, admissionRules, admissions, applicationInstitutions, applications as applicationInstitutionsApplicant, deliberationResults, deliberationRunRules, deliberationRuns, departments, educationRecords, faculties, programs, users } from "@/server/db/schema";
+import { admissionRuleVersions, admissionRules, admissions, applicationInstitutions, applications as applicationInstitutionsApplicant, deliberationResults, deliberationRunRules, deliberationRuns, departments, educationRecords, examinationRecords, examinationSittings, faculties, programs, users } from "@/server/db/schema";
 import { newId } from "@/server/db/ids";
 import { audit } from "@/server/audit/audit";
 import { assertPermission } from "@/server/auth/access";
@@ -139,8 +139,22 @@ export async function runDeliberation(user: PublicUser, input: unknown) {
   const remaining = new Map(capacity);
 
   // The Deliberation List, each application with its applicant's facts.
-  const listed = await db.select({ id: applicationInstitutions.id }).from(applicationInstitutions).where(and(eq(applicationInstitutions.institutionId, institutionId), eq(applicationInstitutions.status, "I_ACKNOWLEDGED")));
-  if (!listed.length) throw new ConflictError("The deliberation list is empty: acknowledge applications first.");
+  const onList = await db
+    .select({ id: applicationInstitutions.id, applicantId: applicationInstitutionsApplicant.applicantId })
+    .from(applicationInstitutions)
+    .innerJoin(applicationInstitutionsApplicant, eq(applicationInstitutionsApplicant.id, applicationInstitutions.applicationId))
+    .where(and(eq(applicationInstitutions.institutionId, institutionId), eq(applicationInstitutions.status, "I_ACKNOWLEDGED")));
+  if (!onList.length) throw new ConflictError("The deliberation list is empty: acknowledge applications first.");
+  // Applicants still waiting for examination results are held out of the run, not failed: they can be deliberated once the results are in.
+  const waitingRows = await db
+    .selectDistinct({ userId: examinationRecords.userId })
+    .from(examinationRecords)
+    .innerJoin(examinationSittings, eq(examinationSittings.examinationRecordId, examinationRecords.id))
+    .where(and(inArray(examinationRecords.userId, onList.map((r) => r.applicantId)), eq(examinationSittings.resultsStatus, "PENDING")));
+  const waiting = new Set(waitingRows.map((w) => w.userId));
+  const held = onList.filter((r) => waiting.has(r.applicantId));
+  const listed = onList.filter((r) => !waiting.has(r.applicantId));
+  if (!listed.length) throw new ConflictError(`Every application on the list is waiting for examination results (${held.length}). They can be deliberated once the results are in.`);
   const apps: { app: LoadedApplication; facts: Awaited<ReturnType<typeof loadFacts>>; educationCount: number; merit: number | null }[] = [];
   for (const row of listed) {
     const app = await loadApplicationInstitution(db, row.id);
@@ -238,6 +252,7 @@ export async function runDeliberation(user: PublicUser, input: unknown) {
   const ids = (rank: number) => results.filter((r) => r.choice === rank).map((r) => r.applicationInstitutionId);
   const summary = {
     listed: apps.length,
+    held: { total: held.length, applications: held.map((h) => h.id) },
     passedGeneral: [...state.values()].filter((s) => s.general.pass).length,
     failedGeneral: [...state.values()].filter((s) => !s.general.pass).length,
     admitted: { total: results.filter((r) => r.outcome === "ACCEPTED").length, firstChoice: ids(1).length, secondChoice: ids(2).length, thirdChoice: ids(3).length },

@@ -10,7 +10,7 @@ import type { PublicUser } from "@/lib/auth/users";
 import { maskAccountName, normalizeBankCode } from "@/lib/payments/privacy";
 import type { ApplicationStatus } from "@/lib/types";
 import { getDb, type Executor } from "@/server/db/client";
-import { applicationComments, applicationDocuments, applicationInstitutions, applications, applicationStatusEvents, demographicProfiles, educationRecords, examinationResults, feePayments, parameters, programChoices, programs, users } from "@/server/db/schema";
+import { applicationComments, applicationDocuments, applicationInstitutions, applications, applicationStatusEvents, demographicProfiles, educationRecords, examinationRecords, examinationResults, examinationSittings, feePayments, parameters, programChoices, programs, users } from "@/server/db/schema";
 import { newId } from "@/server/db/ids";
 import { audit } from "@/server/audit/audit";
 import { hasPermission } from "@/server/auth/access";
@@ -158,6 +158,7 @@ export async function listForInstitution(user: PublicUser, req: NextRequest) {
         submittedAt: applicationInstitutions.submittedAt,
         updatedAt: applicationInstitutions.updatedAt,
         paymentVerification: applicationInstitutions.paymentVerification,
+        userId: applications.applicantId,
         fullName: users.fullName,
         email: users.email,
         bankCode: approved.bankCode,
@@ -183,7 +184,8 @@ export async function listForInstitution(user: PublicUser, req: NextRequest) {
   ]);
 
   const paidIds = rows.filter((r) => r.bankCode).map((r) => r.id);
-  const [programOf, docRows] = await Promise.all([
+  const paidUsers = [...new Set(rows.filter((r) => r.bankCode).map((r) => r.userId))];
+  const [programOf, docRows, waiting] = await Promise.all([
     firstChoicePrograms(db, paidIds),
     paidIds.length
       ? db
@@ -192,7 +194,16 @@ export async function listForInstitution(user: PublicUser, req: NextRequest) {
           .where(inArray(applicationDocuments.applicationInstitutionId, paidIds))
           .groupBy(applicationDocuments.applicationInstitutionId, applicationDocuments.reviewStatus)
       : [],
+    // Applicants with an examination sitting whose results are still awaited.
+    paidUsers.length
+      ? db
+          .selectDistinct({ userId: examinationRecords.userId })
+          .from(examinationRecords)
+          .innerJoin(examinationSittings, eq(examinationSittings.examinationRecordId, examinationRecords.id))
+          .where(and(inArray(examinationRecords.userId, paidUsers), eq(examinationSittings.resultsStatus, "PENDING")))
+      : [],
   ]);
+  const awaitingResults = new Set(waiting.map((w) => w.userId));
   const docsOf = (id: string, state: string) => Number(docRows.find((d) => d.applicationInstitutionId === id && d.reviewStatus === state)?.n ?? 0);
 
   const data = rows.map((r) => {
@@ -216,6 +227,7 @@ export async function listForInstitution(user: PublicUser, req: NextRequest) {
       applicationFee: abilities.verifyPayment ? r.applicationFee : null,
       programName: programOf.get(r.id) ?? null,
       paymentVerification: r.paymentVerification,
+      resultsPending: awaitingResults.has(r.userId),
       // Documents only count once the application has been submitted: before that they aren't the institution's to review.
       documents: submitted ? { pending: docsOf(r.id, "PENDING"), approved: docsOf(r.id, "APPROVED"), rejected: docsOf(r.id, "REJECTED") } : null,
     };
@@ -364,9 +376,15 @@ export async function getForInstitution(user: PublicUser, id: string) {
         year: st.examinationYear,
         candidateNumber: st.candidateNumber,
         centreNumber: st.centreNumber,
+        resultsStatus: st.resultsStatus,
+        resultsExpectedOn: st.resultsExpectedOn,
         results: results.filter((r) => r.sittingId === st.id).map((r) => ({ subject: r.subject, value: r.value || resultTypeLabel(r.resultTypeId) || "" })),
       })),
     })),
+    // Examinations whose results the applicant is still waiting for.
+    resultsPending: examinations.flatMap((e) =>
+      e.sittings.filter((st) => st.resultsStatus === "PENDING").map((st) => ({ qualification: typeLabel(e.qualification), year: st.examinationYear, expectedOn: st.resultsExpectedOn }))
+    ),
     documents,
     // Required documents the applicant hasn't uploaded (after submission there should be none, unless the institution added one since).
     missingDocuments: submitted ? app.requirements.filter((r) => r.required && !app.documents.some((d) => d.requirementId === r.id)).map((r) => r.name) : [],

@@ -28,6 +28,8 @@ export type ApplicationRow =
       applicationFee: number | null;
       programName: string | null;
       paymentVerification: PaymentCheck;
+      /** The applicant is still waiting for some examination results. */
+      resultsPending: boolean;
       documents: { pending: number; approved: number; rejected: number } | null;
     };
 
@@ -126,7 +128,9 @@ export interface ReviewApplication {
   photo?: { url: string; name: string; size: number } | null;
   disabilityMedia?: { id: string; kind: "PHOTO" | "VIDEO"; caption: string; name: string; mimeType: string; size: number; url: string }[];
   education?: { id: string; schoolName: string; schoolType: string; qualification: string; startYear: string; endYear: string; country: string }[];
-  examinations?: { id: string; qualification: string; sittings: { sittingNo: number; year: string; candidateNumber: string; centreNumber: string; results: { subject: string; value: string }[] }[] }[];
+  examinations?: { id: string; qualification: string; sittings: { sittingNo: number; year: string; candidateNumber: string; centreNumber: string; resultsStatus: "RELEASED" | "PENDING"; resultsExpectedOn: string | null; results: { subject: string; value: string }[] }[] }[];
+  /** Examinations whose results the applicant is still waiting for. */
+  resultsPending?: { qualification: string; year: string; expectedOn: string | null }[];
   documents?: ReviewDocument[];
   missingDocuments?: string[];
   comments?: { id: string; body: string; visibleToApplicant: boolean; by: string; at: string }[];

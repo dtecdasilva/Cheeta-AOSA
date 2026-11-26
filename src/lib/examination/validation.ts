@@ -15,10 +15,16 @@ import type { ExamConfiguration, ExamTypeConfig } from "./config";
  * "sittingId", "subject", "value".
  */
 
+export type ResultsStatus = "RELEASED" | "PENDING";
+
 export interface SittingInput {
   examinationYear: string;
   candidateNumber: string;
   centreNumber: string;
+  /** PENDING when the applicant is still waiting for the results. Defaults to RELEASED. */
+  resultsStatus?: ResultsStatus;
+  /** YYYY-MM-DD, optional, only meaningful while PENDING. */
+  resultsExpectedOn?: string;
 }
 
 export interface ExaminationInput {
@@ -40,6 +46,8 @@ export type ExamFieldErrors = Record<string, string>;
 
 export const MIN_EXAM_YEAR = 1970;
 const MAX_NUMBER_LENGTH = 40;
+/** How far ahead results can be expected. */
+export const MAX_RESULTS_WAIT_DAYS = 730;
 
 export function isValidScore(raw: string, max: number): boolean {
   if (!/^\d+(\.\d{1,2})?$/.test(raw.trim())) return false;
@@ -96,6 +104,14 @@ export function validateExamination(
       const label = field === "candidateNumber" ? "candidate number" : "centre number";
       if (!sitting[field].trim()) errors[`${at}.${field}`] = `Enter the ${label}.`;
       else if (sitting[field].length > MAX_NUMBER_LENGTH) errors[`${at}.${field}`] = `Keep the ${label} to ${MAX_NUMBER_LENGTH} characters or fewer.`;
+    }
+    const expected = sitting.resultsExpectedOn?.trim();
+    if (sitting.resultsStatus === "PENDING" && expected) {
+      const when = /^\d{4}-\d{2}-\d{2}$/.test(expected) ? new Date(`${expected}T00:00:00Z`) : null;
+      const limit = Date.now() + MAX_RESULTS_WAIT_DAYS * 86_400_000;
+      if (!when || Number.isNaN(when.getTime())) errors[`${at}.resultsExpectedOn`] = "Enter the date as year-month-day.";
+      else if (when.getUTCFullYear() < Number(sitting.examinationYear)) errors[`${at}.resultsExpectedOn`] = "Results can't be expected before the examination year.";
+      else if (when.getTime() > limit) errors[`${at}.resultsExpectedOn`] = "Enter a date within the next two years.";
     }
   });
 
