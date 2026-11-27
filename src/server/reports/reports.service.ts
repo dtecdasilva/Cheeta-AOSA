@@ -352,6 +352,78 @@ const payments: Report<PayRow> = {
   csv: [["Student", (r) => r.student], ["Application", (r) => r.reference], ["For", (r) => r.kind], ["Institution", (r) => r.institution], ["Program", (r) => r.program], ["Method", (r) => r.method], ["Payment reference", (r) => r.paymentRef], ["Institution amount", (r) => r.institutionAmount], ["Web fee", (r) => r.webFee], ["Total", (r) => r.total], ["Currency", (r) => r.currency], ["State", (r) => r.state], ["Bank code", (r) => r.bankCode], ["Recorded", (r) => r.recordedAt], ["Approved", (r) => r.approvedAt]],
 };
 
+/**
+ * Fees: one row per fee line. A payment from a student is the institution's application fee plus the platform's
+ * web fee, so each approved payment shows as two rows and the two can be told apart, filtered and totalled.
+ * Cheeta administration only: the web fee is Cheeta's alone.
+ */
+type FeeRow = Row & {
+  feeType: "Web fee" | "Application fee";
+  student: string;
+  reference: string;
+  institutionId: string;
+  institution: string;
+  program: string;
+  method: string;
+  paymentRef: string;
+  amount: number;
+  currency: string;
+  state: "AWAITING" | "APPROVED" | "REJECTED";
+  /** For an approved application fee: whether the institution has confirmed receiving it from Cheeta. Empty for a web fee. */
+  confirmation: "" | "PENDING" | "VERIFIED" | "NOT_RECEIVED";
+  bankCode: string;
+  recordedAt: string;
+  approvedAt: string | null;
+};
+const fees: Report<FeeRow> = {
+  key: "fees",
+  title: "Fees",
+  async rows(db, inst) {
+    const [labels, apps] = await Promise.all([paramLabels(db), loadApplications(db, inst)]);
+    const byId = new Map(apps.map((a) => [a.id, a]));
+    const payments = await db.select().from(feePayments).where(inst ? sql`${feePayments.applicationInstitutionId} IN (SELECT id FROM application_institutions WHERE institution_id = ${inst})` : undefined);
+    const ids = [...new Set(payments.map((f) => f.applicationInstitutionId))];
+    const confirmations = ids.length ? await db.select({ id: applicationInstitutions.id, v: applicationInstitutions.paymentVerification }).from(applicationInstitutions).where(inArray(applicationInstitutions.id, ids)) : [];
+    const confirmed = new Map(confirmations.map((c) => [c.id, c.v]));
+    const out: FeeRow[] = [];
+    for (const f of payments) {
+      const a = byId.get(f.applicationInstitutionId);
+      if (!a) continue;
+      const base = {
+        masked: false,
+        maskedName: a.maskedName,
+        student: a.student,
+        reference: a.reference,
+        institutionId: a.institutionId,
+        institution: a.institution,
+        program: a.program,
+        method: lbl(labels, f.method),
+        paymentRef: f.reference,
+        currency: f.currency,
+        state: f.approval as FeeRow["state"],
+        bankCode: f.bankCode ?? "",
+        recordedAt: f.createdAt.toISOString(),
+        approvedAt: f.approval === "APPROVED" ? iso(f.reviewedAt) : null,
+      };
+      if (f.webFee > 0) out.push({ ...base, id: `${f.id}:web`, feeType: "Web fee", amount: f.webFee, confirmation: "" });
+      if (f.applicationFee > 0) out.push({ ...base, id: `${f.id}:app`, feeType: "Application fee", amount: f.applicationFee, confirmation: f.approval === "APPROVED" ? confirmed.get(f.applicationInstitutionId) ?? "PENDING" : "" });
+    }
+    return out;
+  },
+  date: (r) => r.recordedAt,
+  search: (r) => [r.student, r.reference, r.paymentRef, r.bankCode, r.program],
+  filters: {
+    inst: (r, v) => r.institutionId === v,
+    type: (r, v) => r.feeType === v,
+    state: (r, v) => r.state === v,
+    confirmation: (r, v) => r.confirmation === v,
+    method: (r, v) => r.method === v,
+  },
+  sorts: { student: (r) => r.student, type: (r) => r.feeType, institution: (r) => r.institution, method: (r) => r.method, ref: (r) => r.paymentRef, amount: (r) => r.amount, state: (r) => r.state, confirmation: (r) => r.confirmation, code: (r) => r.bankCode, recorded: (r) => r.recordedAt, approved: (r) => r.approvedAt ?? "" },
+  defaultSort: { key: "recorded", dir: "desc" },
+  csv: [["Fee", (r) => r.feeType], ["Student", (r) => r.student], ["Application", (r) => r.reference], ["Institution", (r) => r.institution], ["Program", (r) => r.program], ["Method", (r) => r.method], ["Payment reference", (r) => r.paymentRef], ["Amount", (r) => r.amount], ["Currency", (r) => r.currency], ["Status", (r) => r.state], ["Institution confirmation", (r) => r.confirmation], ["Bank code", (r) => r.bankCode], ["Recorded", (r) => r.recordedAt], ["Approved", (r) => r.approvedAt]],
+};
+
 type EventRow = AppRow & { by: string; byKey: string; at: string; reason?: string; daysFromSubmission: number };
 function eventReport(key: "acknowledged-applications" | "rejected-applications", statuses: [ApplicationStatus, string][]): Report<EventRow> {
   return {
@@ -554,6 +626,7 @@ const REPORTS: Record<ReportKey, Report<Row>> = {
   applications: applicationsReport as unknown as Report<Row>,
   "application-progression": progression as unknown as Report<Row>,
   payments: payments as unknown as Report<Row>,
+  fees: fees as unknown as Report<Row>,
   "acknowledged-applications": eventReport("acknowledged-applications", [["I_ACKNOWLEDGED", "Institution"], ["A_ACKNOWLEDGED", "Applicant (offer taken up)"]]) as unknown as Report<Row>,
   "rejected-applications": eventReport("rejected-applications", [["I_REJECTED", "Institution"], ["A_REJECTED", "Applicant (declined offer)"]]) as unknown as Report<Row>,
   deliberation: deliberation as unknown as Report<Row>,

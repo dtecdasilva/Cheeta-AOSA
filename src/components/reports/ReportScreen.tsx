@@ -54,6 +54,10 @@ export interface ReportDef<R extends { id: string; masked: boolean; maskedName: 
   defaultSort: { key: string; dir: "asc" | "desc" };
   /** Hidden from the institution portal entirely. */
   adminOnly?: boolean;
+  /** Lets the reader total the filtered rows by one of these, with `amount` summed per group. */
+  groupBy?: { key: string; label: string; get: (r: R) => string }[];
+  amount?: (r: R) => number;
+  formatAmount?: (n: number) => string;
 }
 
 export type Scope = "admin" | "institution";
@@ -94,6 +98,7 @@ export function ReportScreen<R extends { id: string; masked: boolean; maskedName
   const [range, setRange] = useState<DateRange>(EMPTY_RANGE);
   const [sort, setSort] = useState(def.defaultSort);
   const [printing, setPrinting] = useState(false);
+  const [groupKey, setGroupKey] = useState("");
 
   const anyFilter = Object.values(values).some(Boolean) || !!range.from || !!range.to;
 
@@ -123,6 +128,21 @@ export function ReportScreen<R extends { id: string; masked: boolean; maskedName
     }
     return out;
   }, [rows, search, values, range, sort, columns, filters, def, anyFilter]);
+
+  const groupDef = def.groupBy?.find((g) => g.key === groupKey);
+  const groups = useMemo(() => {
+    if (!groupDef) return [];
+    const m = new Map<string, { count: number; total: number }>();
+    for (const r of filtered) {
+      if (r.masked) continue;
+      const k = groupDef.get(r) || "—";
+      const g = m.get(k) ?? { count: 0, total: 0 };
+      g.count += 1;
+      g.total += def.amount ? def.amount(r) : 0;
+      m.set(k, g);
+    }
+    return [...m.entries()].map(([label, g]) => ({ label, ...g })).sort((a, b) => b.total - a.total || a.label.localeCompare(b.label));
+  }, [filtered, groupDef, def]);
 
   const paged = usePaged(filtered, 25);
   const visible = printing ? filtered : paged.slice;
@@ -179,6 +199,44 @@ export function ReportScreen<R extends { id: string; masked: boolean; maskedName
           <DateRangeFilter value={range} onChange={setRange} label={tr(def.dateLabel)} />
         </FilterBar>
       </div>
+
+      {def.groupBy && (
+        <div className="no-print mb-4">
+          <label className="flex items-center gap-2 text-sm text-[var(--color-ink-soft)]">
+            {tr("Total by")}
+            <select value={groupKey} onChange={(e) => setGroupKey(e.target.value)} className="rounded-lg border border-[var(--color-line-strong)] bg-[var(--color-surface)] px-3 py-2 text-sm text-[var(--color-ink)]">
+              <option value="">{tr("Don't group")}</option>
+              {def.groupBy.map((g) => (
+                <option key={g.key} value={g.key}>
+                  {tr(g.label)}
+                </option>
+              ))}
+            </select>
+          </label>
+          {groupDef && (
+            <div className="mt-3 overflow-x-auto rounded-xl border border-[var(--color-line)] bg-[var(--color-surface)]">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr>
+                    <th scope="col" className="border-b border-[var(--color-line)] px-4 py-2.5 text-left text-xs font-normal text-[var(--color-ink-faint)]">{tr(groupDef.label)}</th>
+                    <th scope="col" className="border-b border-[var(--color-line)] px-4 py-2.5 text-right text-xs font-normal text-[var(--color-ink-faint)]">{tr("Lines")}</th>
+                    <th scope="col" className="border-b border-[var(--color-line)] px-4 py-2.5 text-right text-xs font-normal text-[var(--color-ink-faint)]">{tr("Total")}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {groups.map((g) => (
+                    <tr key={g.label}>
+                      <td className="border-b border-[var(--color-line)] px-4 py-2.5 text-[var(--color-ink)]">{g.label}</td>
+                      <td className="border-b border-[var(--color-line)] px-4 py-2.5 text-right tabular-nums">{g.count}</td>
+                      <td className="border-b border-[var(--color-line)] px-4 py-2.5 text-right tabular-nums">{def.formatAmount ? def.formatAmount(g.total) : g.total}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
 
       <div className="no-print mb-3 flex flex-wrap items-center justify-between gap-3">
         <ResultCount shown={filtered.length} total={rows.length} noun={tr(def.noun)} />

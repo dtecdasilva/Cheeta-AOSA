@@ -231,6 +231,82 @@ function payments(rows: Payment[]): ReportDef<Payment> {
   };
 }
 
+/** One row per fee line (web fee or application fee), as built on the server. */
+interface FeeLine {
+  id: string;
+  masked: boolean;
+  maskedName: string;
+  feeType: "Web fee" | "Application fee";
+  student: string;
+  reference: string;
+  institutionId: string;
+  institution: string;
+  program: string;
+  method: string;
+  paymentRef: string;
+  amount: number;
+  state: "AWAITING" | "APPROVED" | "REJECTED";
+  confirmation: "" | "PENDING" | "VERIFIED" | "NOT_RECEIVED";
+  bankCode: string;
+  recordedAt: string;
+  approvedAt: string | null;
+}
+const CONFIRMATION_META: Record<"PENDING" | "VERIFIED" | "NOT_RECEIVED", { label: string; tone: Tone }> = {
+  PENDING: { label: "Awaiting institution", tone: "info" },
+  VERIFIED: { label: "Confirmed by institution", tone: "success" },
+  NOT_RECEIVED: { label: "Reported not received", tone: "danger" },
+};
+function fees(rows: FeeLine[]): ReportDef<FeeLine> {
+  const sumApproved = (rs: FeeLine[], type: FeeLine["feeType"]) => rs.filter((r) => r.feeType === type && r.state === "APPROVED").reduce((s, r) => s + r.amount, 0);
+  return {
+    key: "fees",
+    title: "Fees",
+    description: "Web fees and application fees line by line: filter by type, status, institution confirmation and date, and total them.",
+    noun: "fee lines",
+    dateLabel: "Recorded",
+    date: (r) => r.recordedAt,
+    search: (r) => [r.student, r.reference, r.paymentRef, r.bankCode, r.program, r.institution],
+    adminOnly: true,
+    defaultSort: { key: "recorded", dir: "desc" },
+    amount: (r) => r.amount,
+    formatAmount: money,
+    groupBy: [
+      { key: "type", label: "Fee type", get: (r) => r.feeType },
+      { key: "state", label: "Status", get: (r) => FEE_APPROVAL_META[r.state].label },
+      { key: "confirmation", label: "Institution confirmation", get: (r) => (r.confirmation ? CONFIRMATION_META[r.confirmation].label : "") },
+      { key: "institution", label: "Institution", get: (r) => r.institution },
+      { key: "method", label: "Method", get: (r) => r.method },
+      { key: "month", label: "Month recorded", get: (r) => r.recordedAt.slice(0, 7) },
+    ],
+    columns: [
+      { key: "type", label: "Fee", sort: (r) => r.feeType, text: (r) => r.feeType, render: (r) => <ToneBadge tone={r.feeType === "Web fee" ? "neutral" : "info"}>{r.feeType}</ToneBadge> },
+      { key: "student", label: "Student", sort: (r) => r.student, text: (r) => r.student, render: (r) => (<><p className="text-[var(--color-ink)]">{r.student}</p><p className="mt-0.5 text-xs text-[var(--color-ink-faint)]">{r.reference}</p></>) },
+      { key: "institution", label: "Institution", sort: (r) => r.institution, text: (r) => r.institution },
+      { key: "method", label: "Method", sort: (r) => r.method, text: (r) => r.method },
+      { key: "ref", label: "Payment reference", sort: (r) => r.paymentRef, text: (r) => r.paymentRef, render: (r) => <span className="font-mono text-xs">{r.paymentRef}</span> },
+      { key: "amount", label: "Amount", align: "right", sort: (r) => r.amount, text: (r) => String(r.amount), render: (r) => money(r.amount) },
+      { key: "state", label: "Status", sort: (r) => r.state, text: (r) => FEE_APPROVAL_META[r.state].label, render: (r) => badge(FEE_APPROVAL_META[r.state]) },
+      { key: "confirmation", label: "Institution confirmation", sort: (r) => r.confirmation, text: (r) => (r.confirmation ? CONFIRMATION_META[r.confirmation].label : ""), render: (r) => (r.confirmation ? badge(CONFIRMATION_META[r.confirmation]) : <span className="text-[var(--color-ink-faint)]">—</span>) },
+      { key: "bank", label: "Bank code", sort: (r) => r.bankCode, text: (r) => r.bankCode, render: (r) => (r.bankCode ? <span className="whitespace-nowrap font-mono text-xs">{r.bankCode}</span> : <span className="text-[var(--color-ink-faint)]">—</span>) },
+      dateCol<FeeLine>("recorded", "Recorded", (r) => r.recordedAt),
+      dateCol<FeeLine>("approved", "Approved", (r) => r.approvedAt),
+    ],
+    filters: [
+      institutionFilter(rows),
+      { key: "type", label: "Fee", options: [{ value: "Web fee", label: "Web fee" }, { value: "Application fee", label: "Application fee" }], test: (r, v) => r.feeType === v },
+      { key: "state", label: "Status", options: opts(FEE_APPROVAL_META), test: (r, v) => r.state === v },
+      { key: "confirmation", label: "Institution confirmation", options: opts(CONFIRMATION_META), test: (r, v) => r.confirmation === v },
+      { key: "method", label: "Method", options: uniq(rows, (r) => r.method), test: (r, v) => r.method === v },
+    ],
+    stats: (rs) => [
+      { label: "Web fees approved", value: money(sumApproved(rs, "Web fee")), detail: `${rs.filter((r) => r.feeType === "Web fee" && r.state === "AWAITING").length} awaiting approval` },
+      { label: "Application fees approved", value: money(sumApproved(rs, "Application fee")), detail: `${rs.filter((r) => r.feeType === "Application fee" && r.state === "AWAITING").length} awaiting approval` },
+      { label: "Application fees to confirm", value: money(rs.filter((r) => r.confirmation === "PENDING").reduce((s, r) => s + r.amount, 0)), detail: `${rs.filter((r) => r.confirmation === "NOT_RECEIVED").length} reported not received` },
+      { label: "Rejected", value: money(rs.filter((r) => r.state === "REJECTED").reduce((s, r) => s + r.amount, 0)), detail: `${rs.filter((r) => r.state === "REJECTED").length} lines` },
+    ],
+  };
+}
+
 type Ack = Row<typeof src.acknowledgedRows>;
 function acknowledged(rows: Ack[]): ReportDef<Ack> {
   return {
@@ -493,7 +569,7 @@ import { type ReportKey } from "./keys";
 /** A report's definition built over rows that came from the server (/api/reports/<key>), which match the builders' shapes. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function reportFromRows(key: ReportKey, rows: any[]): AnyReport {
-  const defs = { "student-registration": registration, applications, "application-progression": progression, payments, "acknowledged-applications": acknowledged, "rejected-applications": rejected, deliberation, admission, tuition, "medical-verification": medical, matriculation } as const;
+  const defs = { "student-registration": registration, applications, "application-progression": progression, payments, fees, "acknowledged-applications": acknowledged, "rejected-applications": rejected, deliberation, admission, tuition, "medical-verification": medical, matriculation } as const;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   return { rows, def: (defs[key] as (r: any[]) => ReportDef<any>)(rows) };
 }
