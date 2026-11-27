@@ -18,12 +18,14 @@ export interface PayoutRow {
   recordedBy: string | null;
   recordedAt: string;
   cancelled: { at: string; reason: string } | null;
+  /** The payments this payout lists, when it was recorded against specific payments. */
+  items?: { kind: "FEE" | "TUITION"; paymentId: string; amount: number }[];
 }
 
 export interface Statement {
   currency: string;
   balance: { institutionId: string; institutionName: string; applicationFees: number; tuition: number; earned: number; paidOut: number; owed: number; lastPaidOn: string | null };
-  earned: { id: string; kind: "Application fee" | "Tuition"; at: string | null; bankCode: string; reference: string; student: string; amount: number }[];
+  earned: { id: string; kind: "Application fee" | "Tuition"; itemKind: "FEE" | "TUITION"; payoutId: string | null; at: string | null; bankCode: string; reference: string; student: string; amount: number }[];
   payouts: PayoutRow[];
   payoutAccounts: { id: string; type: string; label: string; provider: string; accountName: string; accountNumber: string }[];
 }
@@ -77,6 +79,22 @@ export function PayoutStatement({ s, onCancel }: { s: Statement; onCancel?: (p: 
                   <Td className={`whitespace-nowrap tabular-nums ${p.cancelled ? "text-[var(--color-ink-faint)] line-through" : ""}`}>{money(p.amount)}</Td>
                   <Td>
                     <span className="font-mono text-xs">{p.reference}</span>
+                    {!!p.items?.length && (
+                      <details className="mt-1 text-xs text-[var(--color-ink-soft)]">
+                        <summary className="cursor-pointer underline underline-offset-4">{tr("{count} payments included", { count: p.items.length })}</summary>
+                        <ul className="mt-1 space-y-0.5">
+                          {p.items.map((i) => {
+                            const e = s.earned.find((x) => x.id === i.paymentId && x.itemKind === i.kind);
+                            return (
+                              <li key={`${i.kind}:${i.paymentId}`} className="flex justify-between gap-4">
+                                <span>{e ? `${e.student} · ${e.reference}` : i.paymentId}</span>
+                                <span className="tabular-nums">{money(i.amount)}</span>
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      </details>
+                    )}
                     {p.note && <p className="mt-0.5 text-xs text-[var(--color-ink-soft)]">{p.note}</p>}
                   </Td>
                   <Td>{p.payoutAccount ? `${p.payoutAccount.label} · ${p.payoutAccount.accountNumber}` : "—"}</Td>
@@ -122,6 +140,7 @@ export function PayoutStatement({ s, onCancel }: { s: Statement; onCancel?: (p: 
                 <Th>{tr("Student")}</Th>
                 <Th>{tr("Application")}</Th>
                 <Th>{tr("Bank code")}</Th>
+                <Th>{tr("Paid in")}</Th>
                 <Th className="text-right">{tr("Amount")}</Th>
               </tr>
             </thead>
@@ -133,6 +152,7 @@ export function PayoutStatement({ s, onCancel }: { s: Statement; onCancel?: (p: 
                   <Td>{e.student}</Td>
                   <Td className="font-mono text-xs">{e.reference}</Td>
                   <Td className="font-mono text-xs">{e.bankCode}</Td>
+                  <Td className="text-xs">{e.payoutId ? <span className="font-mono">{s.payouts.find((p) => p.id === e.payoutId)?.reference ?? tr("Paid")}</span> : <span className="text-[var(--color-ink-faint)]">{tr("Not listed in a payout")}</span>}</Td>
                   <Td className="whitespace-nowrap text-right tabular-nums">{money(e.amount)}</Td>
                 </tr>
               ))}

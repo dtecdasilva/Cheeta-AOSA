@@ -190,6 +190,9 @@ export function AdminPayouts() {
 function RecordPayout({ balance, onClose, onDone }: { balance: Statement["balance"]; onClose: () => void; onDone: (notice: string) => void }) {
   const tr = useT();
   const [accounts, setAccounts] = useState<Statement["payoutAccounts"] | null>(null);
+  const [unpaid, setUnpaid] = useState<Statement["earned"]>([]);
+  const [mode, setMode] = useState<"amount" | "payments">("payments");
+  const [picked, setPicked] = useState<Set<string>>(new Set());
   const [form, setForm] = useState({ amount: String(balance.owed), paidOn: today(), reference: "", payoutAccountId: "", note: "" });
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [formError, setFormError] = useState<string | null>(null);
@@ -201,6 +204,7 @@ function RecordPayout({ balance, onClose, onDone }: { balance: Statement["balanc
       .then((b) => {
         const list: Statement["payoutAccounts"] = b?.data?.payoutAccounts ?? [];
         setAccounts(list);
+        setUnpaid(((b?.data?.earned ?? []) as Statement["earned"]).filter((e) => !e.payoutId));
         if (list.length === 1) setForm((f) => ({ ...f, payoutAccountId: list[0].id }));
       })
       .catch(() => setAccounts([]));
@@ -211,20 +215,36 @@ function RecordPayout({ balance, onClose, onDone }: { balance: Statement["balanc
     setErrors((e) => ({ ...e, [k]: "" }));
   };
 
+  const keyOf = (e: Statement["earned"][number]) => `${e.itemKind}:${e.id}`;
+  const pickedTotal = unpaid.filter((e) => picked.has(keyOf(e))).reduce((t, e) => t + e.amount, 0);
+  const byPayments = mode === "payments" && unpaid.length > 0;
+  const togglePicked = (k: string) =>
+    setPicked((p) => {
+      const n = new Set(p);
+      if (n.has(k)) n.delete(k);
+      else n.add(k);
+      return n;
+    });
+
   async function save() {
     setSaving(true);
     setFormError(null);
+    if (byPayments && picked.size === 0) {
+      setErrors({ items: "Tick the payments this transfer covers." });
+      setSaving(false);
+      return;
+    }
     try {
       const res = await fetch("/api/admin/payouts", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ institutionId: balance.institutionId, amount: Number(form.amount.replace(/[\s,]/g, "")), paidOn: form.paidOn, reference: form.reference, payoutAccountId: form.payoutAccountId || null, note: form.note }),
+        body: JSON.stringify({ institutionId: balance.institutionId, ...(byPayments ? { items: unpaid.filter((e) => picked.has(keyOf(e))).map((e) => ({ kind: e.itemKind, paymentId: e.id })) } : { amount: Number(form.amount.replace(/[\s,]/g, "")) }), paidOn: form.paidOn, reference: form.reference, payoutAccountId: form.payoutAccountId || null, note: form.note }),
       });
       const body = await res.json().catch(() => ({}));
       if (!res.ok) {
         setErrors(body.fieldErrors ?? {});
         setFormError(body.fieldErrors ? null : (body.error ?? "The payout could not be recorded."));
-      } else onDone(tr("Payout of {amount} to {institution} recorded. The institution has been notified.", { amount: money(Number(form.amount.replace(/[\s,]/g, ""))), institution: balance.institutionName }));
+      } else onDone(tr("Payout of {amount} to {institution} recorded. The institution has been notified.", { amount: money(byPayments ? pickedTotal : Number(form.amount.replace(/[\s,]/g, ""))), institution: balance.institutionName }));
     } catch {
       setFormError("The payout could not be recorded. Check your connection and try again.");
     }
@@ -236,9 +256,57 @@ function RecordPayout({ balance, onClose, onDone }: { balance: Statement["balanc
       <p className="text-lg font-semibold tracking-tight text-[var(--color-ink)]">{tr("Record a payout to {institution}", { institution: balance.institutionName })}</p>
       <p className="mt-1 text-sm text-[var(--color-ink-soft)]">{tr("Cheeta owes {amount}. Record the payout once the money has been sent.", { amount: money(balance.owed) })}</p>
       <div className="mt-4 grid gap-4 sm:grid-cols-2">
-        <Field label={tr("Amount (XAF)")} required error={errors.amount}>
-          <TextInput inputMode="numeric" value={form.amount} onChange={(e) => set("amount", e.target.value)} />
-        </Field>
+        {unpaid.length > 0 && (
+          <div className="sm:col-span-2">
+            <div className="flex flex-wrap gap-4 text-sm text-[var(--color-ink)]" role="radiogroup" aria-label={tr("How the payout is made up")}>
+              <label className="flex items-center gap-2">
+                <input type="radio" checked={mode === "payments"} onChange={() => setMode("payments")} />
+                {tr("One transfer for several students' payments")}
+              </label>
+              <label className="flex items-center gap-2">
+                <input type="radio" checked={mode === "amount"} onChange={() => setMode("amount")} />
+                {tr("An amount, not tied to payments")}
+              </label>
+            </div>
+          </div>
+        )}
+        {byPayments ? (
+          <div className="sm:col-span-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-sm font-medium text-[var(--color-ink)]">{tr("Payments this transfer covers")}</p>
+              <button type="button" className="text-sm underline underline-offset-4" onClick={() => setPicked(picked.size === unpaid.length ? new Set() : new Set(unpaid.map(keyOf)))}>
+                {picked.size === unpaid.length ? tr("Clear all") : tr("Select all")}
+              </button>
+            </div>
+            <div className="mt-2 max-h-72 overflow-y-auto rounded-xl border border-[var(--color-line)]">
+              <table className="w-full text-sm">
+                <tbody>
+                  {unpaid.map((e) => (
+                    <tr key={keyOf(e)} className="border-b border-[var(--color-line)] last:border-0">
+                      <td className="w-10 px-3 py-2">
+                        <input type="checkbox" aria-label={`${e.student} ${e.reference}`} checked={picked.has(keyOf(e))} onChange={() => togglePicked(keyOf(e))} />
+                      </td>
+                      <td className="px-2 py-2 text-[var(--color-ink)]">
+                        {e.student}
+                        <span className="block text-xs text-[var(--color-ink-faint)]">{tr(e.kind)} · {e.reference}</span>
+                      </td>
+                      <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">{money(e.amount)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <p className="mt-2 text-sm text-[var(--color-ink)]">
+              {tr("{count} selected, total {amount}", { count: picked.size, amount: money(pickedTotal) })}
+            </p>
+            {errors.items && <p className="mt-1 text-xs text-[var(--color-danger-strong)]">{tr(errors.items)}</p>}
+            {errors.amount && <p className="mt-1 text-xs text-[var(--color-danger-strong)]">{tr(errors.amount)}</p>}
+          </div>
+        ) : (
+          <Field label={tr("Amount (XAF)")} required error={errors.amount}>
+            <TextInput inputMode="numeric" value={form.amount} onChange={(e) => set("amount", e.target.value)} />
+          </Field>
+        )}
         <Field label={tr("Paid on")} required error={errors.paidOn}>
           <TextInput type="date" max={today()} value={form.paidOn} onChange={(e) => set("paidOn", e.target.value)} />
         </Field>

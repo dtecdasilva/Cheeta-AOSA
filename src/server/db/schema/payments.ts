@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { date, index, integer, jsonb, pgTable, text, uniqueIndex } from "drizzle-orm/pg-core";
+import { boolean, date, index, integer, jsonb, pgTable, text, uniqueIndex } from "drizzle-orm/pg-core";
 import { id, timestamps, ts } from "./_shared";
 import { users } from "./identity";
 import { applicationInstitutions } from "./applications";
@@ -155,4 +155,30 @@ export const institutionPayouts = pgTable(
     ...timestamps,
   },
   (t) => [index("institution_payouts_institution_idx").on(t.institutionId, t.paidOn)]
+);
+
+/**
+ * What one payout is made of. A single transfer to an institution often settles many applicants' fees at
+ * once, so a payout can list the payments it covers (an application fee payment or a tuition payment, each
+ * for its own amount). A payment can be in only one live payout: cancelling the payout frees its items
+ * (`active` goes false, the rows stay as the record of what was once listed).
+ */
+export const institutionPayoutItems = pgTable(
+  "institution_payout_items",
+  {
+    id: id(),
+    payoutId: text("payout_id")
+      .notNull()
+      .references(() => institutionPayouts.id),
+    /** FEE: a fee_payments row (its application fee). TUITION: a tuition_payments row. */
+    kind: text("kind", { enum: ["FEE", "TUITION"] }).notNull(),
+    paymentId: text("payment_id").notNull(),
+    amount: integer("amount").notNull(),
+    active: boolean("active").notNull().default(true),
+    ...timestamps,
+  },
+  (t) => [
+    index("institution_payout_items_payout_idx").on(t.payoutId),
+    uniqueIndex("institution_payout_items_live_unique").on(t.kind, t.paymentId).where(sql`${t.active}`),
+  ]
 );

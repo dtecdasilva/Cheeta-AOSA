@@ -1,6 +1,6 @@
 import "server-only";
 import { z } from "zod";
-import { and, asc, desc, eq, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import { getDb, type Executor } from "@/server/db/client";
 import {
   applicationInstitutions,
@@ -8,6 +8,7 @@ import {
   admissions,
   feePayments,
   institutionPaymentMethods,
+  institutionPayoutItems,
   institutionPayouts,
   institutions,
   tuitionAccounts,
@@ -31,6 +32,8 @@ import type { PublicUser } from "@/lib/auth/users";
  * Cheeta has recorded and not cancelled. Nothing here is stored as a running total: it is worked out from
  * the payments and payouts themselves, so it can never drift from them.
  */
+
+export type ItemKind = "FEE" | "TUITION";
 
 export interface Balance {
   institutionId: string;
@@ -117,12 +120,21 @@ async function earnings(db: Executor, institutionId: string) {
     .innerJoin(applications, eq(applications.id, applicationInstitutions.applicationId))
     .innerJoin(users, eq(users.id, applications.applicantId))
     .where(and(eq(tuitionAccounts.institutionId, institutionId), eq(tuitionPayments.status, "VERIFIED")));
-  return [
+  const all = [
     ...fees.map((f) => ({ ...f, kind: "Application fee" as const })),
     ...tuition.map((t) => ({ ...t, kind: "Tuition" as const })),
   ]
-    .map((r) => ({ id: r.id, kind: r.kind, at: r.at?.toISOString() ?? null, bankCode: r.bankCode ?? "", reference: r.reference, student: r.student, amount: r.amount }))
+    .map((r) => ({ id: r.id, kind: r.kind, itemKind: (r.kind === "Tuition" ? "TUITION" : "FEE") as ItemKind, at: r.at?.toISOString() ?? null, bankCode: r.bankCode ?? "", reference: r.reference, student: r.student, amount: r.amount }))
     .sort((a, b) => (b.at ?? "").localeCompare(a.at ?? ""));
+  // Which payout, if any, already lists each payment.
+  const live = all.length
+    ? await db
+        .select({ kind: institutionPayoutItems.kind, paymentId: institutionPayoutItems.paymentId, payoutId: institutionPayoutItems.payoutId })
+        .from(institutionPayoutItems)
+        .where(and(eq(institutionPayoutItems.active, true), inArray(institutionPayoutItems.paymentId, all.map((r) => r.id))))
+    : [];
+  const payoutOf = new Map(live.map((l) => [`${l.kind}:${l.paymentId}`, l.payoutId]));
+  return all.map((r) => ({ ...r, payoutId: payoutOf.get(`${r.itemKind}:${r.id}`) ?? null }));
 }
 
 async function payoutsOf(db: Executor, institutionId?: string) {
@@ -135,7 +147,11 @@ async function payoutsOf(db: Executor, institutionId?: string) {
     .where(institutionId ? eq(institutionPayouts.institutionId, institutionId) : undefined)
     .orderBy(desc(institutionPayouts.paidOn), desc(institutionPayouts.createdAt))
     .limit(institutionId ? 500 : 50);
+  const items = rows.length
+    ? await db.select().from(institutionPayoutItems).where(inArray(institutionPayoutItems.payoutId, rows.map((r) => r.p.id)))
+    : [];
   return rows.map(({ p, institutionName, recordedByName }) => ({
+    items: items.filter((i) => i.payoutId === p.id).map((i) => ({ kind: i.kind, paymentId: i.paymentId, amount: i.amount })),
     id: p.id,
     institutionId: p.institutionId,
     institutionName,
@@ -182,7 +198,10 @@ export async function statement(institutionId: string) {
 
 const recordSchema = z.object({
   institutionId: requiredText(100),
-  amount: z.number({ error: "Enter the amount paid." }).int("Enter a whole amount.").positive("Enter the amount paid."),
+  /** With `items` the amount is the items' total and may be left out. */
+  amount: z.number({ error: "Enter the amount paid." }).int("Enter a whole amount.").positive("Enter the amount paid.").optional(),
+  /** The payments this one transfer settles: application fees and tuition payments of many students. */
+  items: z.array(z.object({ kind: z.enum(["FEE", "TUITION"]), paymentId: requiredText(100) })).max(500, "A payout can list up to 500 payments.").optional(),
   paidOn: z.iso.date({ error: "Enter the date it was paid." }),
   reference: requiredText(120),
   payoutAccountId: text(100).nullish(),
@@ -197,7 +216,26 @@ export async function recordPayout(user: PublicUser, input: unknown) {
     const [inst] = await tx.select({ id: institutions.id, name: institutions.name }).from(institutions).where(eq(institutions.id, v.institutionId)).for("update").limit(1);
     if (!inst) throw new ValidationError({ institutionId: "Choose an institution from the list." });
     const [balance] = await balances(tx, inst.id);
-    if (v.amount > balance.owed) {
+
+    // A payout that lists payments is for exactly those payments: each must be one this institution has earned and
+    // that no live payout already lists, and the amount is their total.
+    let listed: { kind: ItemKind; paymentId: string; amount: number }[] = [];
+    if (v.items?.length) {
+      const wanted = new Map(v.items.map((i) => [`${i.kind}:${i.paymentId}`, i]));
+      if (wanted.size !== v.items.length) throw new ValidationError({ items: "The same payment is listed twice." });
+      const available = (await earnings(tx, inst.id)).filter((e) => !e.payoutId);
+      listed = [];
+      for (const [key, w] of wanted) {
+        const hit = available.find((e) => `${e.itemKind}:${e.id}` === key);
+        if (!hit) throw new ValidationError({ items: "One of the listed payments isn't owed to this institution, or is already in another payout. Reload the list and choose again." });
+        listed.push({ kind: w.kind, paymentId: w.paymentId, amount: hit.amount });
+      }
+    } else if (v.amount === undefined) {
+      throw new ValidationError({ amount: "Enter the amount paid." });
+    }
+    const amount = listed.length ? listed.reduce((t, i) => t + i.amount, 0) : v.amount!;
+    if (listed.length && v.amount !== undefined && v.amount !== amount) throw new ValidationError({ amount: `The payments chosen add up to ${amount.toLocaleString("en-US")} XAF, not ${v.amount.toLocaleString("en-US")}.` });
+    if (amount > balance.owed) {
       throw new ValidationError({ amount: balance.owed > 0 ? `Cheeta owes ${inst.name} ${balance.owed.toLocaleString("en-US")} XAF; a payout can't be more than that.` : `Cheeta doesn't owe ${inst.name} anything at the moment.` });
     }
     let account = null;
@@ -214,7 +252,7 @@ export async function recordPayout(user: PublicUser, input: unknown) {
       .values({
         id: newId("pay"),
         institutionId: inst.id,
-        amount: v.amount,
+        amount,
         paidOn: v.paidOn,
         reference: v.reference,
         note: v.note,
@@ -225,13 +263,14 @@ export async function recordPayout(user: PublicUser, input: unknown) {
         recordedBy: user.id,
       })
       .returning();
-    await audit(tx, { action: "payout", entityType: "institution-payout", entityId: row.id, institutionId: inst.id, before: null, after: { amount: row.amount, paidOn: row.paidOn, reference: row.reference } });
+    if (listed.length) await tx.insert(institutionPayoutItems).values(listed.map((i) => ({ id: newId("pit"), payoutId: row.id, kind: i.kind, paymentId: i.paymentId, amount: i.amount })));
+    await audit(tx, { action: "payout", entityType: "institution-payout", entityId: row.id, institutionId: inst.id, before: null, after: { amount: row.amount, paidOn: row.paidOn, reference: row.reference, payments: listed.length } });
     await notify(tx, {
       audience: "institution",
       institutionId: inst.id,
       category: "PAYMENT",
       title: "Payout from Cheeta AOSA",
-      summary: `${v.amount.toLocaleString("en-US")} XAF paid on ${v.paidOn}, reference ${v.reference}.`,
+      summary: `${amount.toLocaleString("en-US")} XAF paid on ${v.paidOn}, reference ${v.reference}${listed.length ? `, covering ${listed.length} payment${listed.length === 1 ? "" : "s"}` : ""}.`,
       action: { label: "Payouts", href: "/institution/payouts" },
     });
     return row;
@@ -248,6 +287,8 @@ export async function cancelPayout(user: PublicUser, id: string, input: unknown)
     if (!p) throw new NotFoundError("Payout");
     if (p.cancelledAt) throw new ConflictError("This payout has already been cancelled.");
     const [row] = await tx.update(institutionPayouts).set({ cancelledAt: new Date(), cancelledBy: user.id, cancelReason: v.reason, updatedAt: new Date() }).where(eq(institutionPayouts.id, id)).returning();
+    // What it listed goes back to being owed and can be put in another payout.
+    await tx.update(institutionPayoutItems).set({ active: false, updatedAt: new Date() }).where(eq(institutionPayoutItems.payoutId, id));
     await audit(tx, { action: "cancel", entityType: "institution-payout", entityId: id, institutionId: p.institutionId, before: { cancelled: false }, after: { cancelled: true, reason: v.reason } });
     return row;
   });
