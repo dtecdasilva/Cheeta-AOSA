@@ -62,6 +62,8 @@ export function AuthProvider({ children, initialUser }: { children: React.ReactN
       first.current = false;
       return;
     }
+    // Synchronizing with an external system (the session API), as in the effect below.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     if (seeded && inPortal) refresh();
   }, [refresh, pathname, seeded, inPortal]);
 
