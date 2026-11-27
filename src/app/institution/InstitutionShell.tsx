@@ -22,6 +22,7 @@ import {
   History,
   GraduationCap,
   HandCoins,
+  Users,
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
@@ -46,32 +47,59 @@ interface NavItem {
   adminOnly?: boolean;
 }
 
-/** Only routes that actually exist are listed here. */
-const NAV_ITEMS: NavItem[] = [
-  { label: "Dashboard", href: "/institution/dashboard", icon: LayoutGrid },
-  { label: "Faculty / School", href: "/institution/faculty", icon: Layers },
-  { label: "Departments", href: "/institution/departments", icon: List },
-  { label: "Anticipated Qualifications", href: "/institution/qualifications", icon: GraduationCap },
-  { label: "Study Programs", href: "/institution/programs", icon: FileText },
-  { label: "Billing", href: "/institution/billing", icon: Wallet },
-  { label: "Payout Accounts", href: "/institution/payment-methods", icon: CreditCard },
-  { label: "Payouts", href: "/institution/payouts", icon: HandCoins },
-  { label: "Manage Users", href: "/institution/staff", icon: List },
-  { label: "Upload Requirements", href: "/institution/uploads/requirements", icon: Upload },
-  { label: "Student Applications", href: "/institution/applications", icon: FileText, badge: "applications" },
-  { label: "Acknowledged Applications", href: "/institution/applications/acknowledged", icon: BadgeCheck },
-  { label: "Rejected Applications", href: "/institution/applications/rejected", icon: X },
-  { label: "Deliberation", href: "/institution/deliberations", icon: ListChecks, badge: DELIBERATION_ENABLED ? undefined : "soon" },
-  { label: "Admissions", href: "/institution/admissions", icon: FileText },
-  { label: "Application Fees", href: "/institution/payments", icon: Receipt },
-  { label: "Tuition Verification", href: "/institution/tuition", icon: BadgeCheck },
-  { label: "Medical Verification", href: "/institution/medical", icon: Stethoscope },
-  { label: "Matriculation", href: "/institution/matriculation", icon: Award },
-  { label: "Documents", href: "/institution/documents", icon: Printer },
-  { label: "Reports", href: "/institution/reports", icon: BarChart3 },
-  { label: "Audit log", href: "/institution/audit", icon: History, adminOnly: true },
-  { label: "Notifications", href: "/institution/notifications", icon: Bell, badge: "notifications" },
+/** Only routes that actually exist are listed here. Grouped as the administration portal's menu is. */
+const NAV_SECTIONS: { title: string | null; items: NavItem[] }[] = [
+  { title: null, items: [{ label: "Dashboard", href: "/institution/dashboard", icon: LayoutGrid }] },
+  {
+    title: "Academics",
+    items: [
+      { label: "Faculty / School", href: "/institution/faculty", icon: Layers },
+      { label: "Departments", href: "/institution/departments", icon: List },
+      { label: "Anticipated Qualifications", href: "/institution/qualifications", icon: GraduationCap },
+      { label: "Study Programs", href: "/institution/programs", icon: FileText },
+    ],
+  },
+  {
+    title: "Applications",
+    items: [
+      { label: "Upload Requirements", href: "/institution/uploads/requirements", icon: Upload },
+      { label: "Student Applications", href: "/institution/applications", icon: FileText, badge: "applications" },
+      { label: "Acknowledged Applications", href: "/institution/applications/acknowledged", icon: BadgeCheck },
+      { label: "Rejected Applications", href: "/institution/applications/rejected", icon: X },
+      { label: "Deliberation", href: "/institution/deliberations", icon: ListChecks, badge: DELIBERATION_ENABLED ? undefined : "soon" },
+      { label: "Admissions", href: "/institution/admissions", icon: FileText },
+    ],
+  },
+  {
+    title: "Payments",
+    items: [
+      { label: "Application Fees", href: "/institution/payments", icon: Receipt },
+      { label: "Tuition Verification", href: "/institution/tuition", icon: BadgeCheck },
+      { label: "Payouts", href: "/institution/payouts", icon: HandCoins },
+      { label: "Payout Accounts", href: "/institution/payment-methods", icon: CreditCard },
+      { label: "Billing", href: "/institution/billing", icon: Wallet },
+    ],
+  },
+  {
+    title: "Enrolment",
+    items: [
+      { label: "Medical Verification", href: "/institution/medical", icon: Stethoscope },
+      { label: "Matriculation", href: "/institution/matriculation", icon: Award },
+      { label: "Documents", href: "/institution/documents", icon: Printer },
+    ],
+  },
+  { title: "Reports", items: [{ label: "Reports", href: "/institution/reports", icon: BarChart3 }] },
+  { title: "Notifications", items: [{ label: "Notifications", href: "/institution/notifications", icon: Bell, badge: "notifications" }] },
+  {
+    title: "Institution",
+    items: [
+      { label: "Manage Users", href: "/institution/staff", icon: Users },
+      { label: "Audit log", href: "/institution/audit", icon: History, adminOnly: true },
+    ],
+  },
 ];
+
+const NAV_ITEMS: NavItem[] = NAV_SECTIONS.flatMap((s) => s.items);
 
 function isActive(pathname: string, href: string) {
   return pathname === href || pathname.startsWith(href + "/");
@@ -107,36 +135,41 @@ export function InstitutionShell({ user, children }: { user: PublicUser; childre
   const activeHref = NAV_ITEMS.map((i) => i.href).filter((h) => isActive(pathname, h)).sort((a, b) => b.length - a.length)[0];
   const nav = (
     <>
-      {NAV_ITEMS.filter((item) => !item.adminOnly || user.role === "INSTITUTION_ADMIN").map((item) => {
-        const active = item.href === activeHref;
-        const Icon = item.icon;
+      {NAV_SECTIONS.map((section) => {
+        const items = section.items.filter((item) => !item.adminOnly || user.role === "INSTITUTION_ADMIN");
+        if (!items.length) return null;
         return (
-          <Link
-            key={item.href}
-            href={item.href}
-            onClick={() => setMobileOpen(false)}
-            aria-current={active ? "page" : undefined}
-            className={`relative flex items-center gap-3 rounded-lg px-3 py-2 text-sm transition-colors ${
-              active ? "bg-[var(--color-brand-soft)] font-medium text-[var(--color-ink)]" : "text-[var(--color-ink)] hover:bg-[var(--color-paper)]"
-            }`}
-          >
-            {active && <span aria-hidden className="absolute inset-y-1.5 left-0 w-[3px] rounded-full bg-[var(--color-brand)]" />}
-            <Icon className={`h-4 w-4 shrink-0 ${active ? "text-[var(--color-brand)]" : "text-[var(--color-ink-faint)]"}`} strokeWidth={1.75} />
-            <span className="flex-1">{tr(item.label)}</span>
-            {item.badge === "applications" && toReview > 0 && (
-              <span className="ml-auto min-w-5 rounded-full bg-[var(--color-brand)] px-1.5 py-0.5 text-center text-[10px] font-semibold text-white">
-                {toReview}
-              </span>
-            )}
-            {item.badge === "soon" && (
-              <span className="ml-auto rounded-full border border-[var(--color-line-strong)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--color-ink-soft)]">{tr("Soon")}</span>
-            )}
-            {item.badge === "notifications" && unreadNotifications > 0 && (
-              <span className="ml-auto min-w-5 rounded-full bg-[var(--color-brand)] px-1.5 py-0.5 text-center text-[10px] font-semibold text-white">
-                {tr(unreadNotifications)}
-              </span>
-            )}
-          </Link>
+          <div key={section.title ?? "main"} className={section.title ? "pt-4" : undefined}>
+            {section.title && <p className="px-3 pb-1.5 text-[11px] font-semibold uppercase tracking-[0.08em] text-[var(--color-ink-faint)]">{tr(section.title)}</p>}
+            {items.map((item) => {
+              const active = item.href === activeHref;
+              const Icon = item.icon;
+              return (
+                <Link
+                  key={item.href}
+                  href={item.href}
+                  onClick={() => setMobileOpen(false)}
+                  aria-current={active ? "page" : undefined}
+                  className={`relative flex items-center gap-3 rounded-lg px-3 py-2 text-sm transition-colors ${
+                    active ? "bg-[var(--color-brand-soft)] font-medium text-[var(--color-ink)]" : "text-[var(--color-ink)] hover:bg-[var(--color-paper)]"
+                  }`}
+                >
+                  {active && <span aria-hidden className="absolute inset-y-1.5 left-0 w-[3px] rounded-full bg-[var(--color-brand)]" />}
+                  <Icon className={`h-4 w-4 shrink-0 ${active ? "text-[var(--color-brand)]" : "text-[var(--color-ink-faint)]"}`} strokeWidth={1.75} />
+                  <span className="flex-1">{tr(item.label)}</span>
+                  {item.badge === "applications" && toReview > 0 && (
+                    <span className="ml-auto min-w-5 rounded-full bg-[var(--color-brand)] px-1.5 py-0.5 text-center text-[10px] font-semibold text-white">{toReview}</span>
+                  )}
+                  {item.badge === "soon" && (
+                    <span className="ml-auto rounded-full border border-[var(--color-line-strong)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--color-ink-soft)]">{tr("Soon")}</span>
+                  )}
+                  {item.badge === "notifications" && unreadNotifications > 0 && (
+                    <span className="ml-auto min-w-5 rounded-full bg-[var(--color-brand)] px-1.5 py-0.5 text-center text-[10px] font-semibold text-white">{tr(unreadNotifications)}</span>
+                  )}
+                </Link>
+              );
+            })}
+          </div>
         );
       })}
     </>

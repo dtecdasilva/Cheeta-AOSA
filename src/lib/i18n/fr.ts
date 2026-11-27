@@ -3884,4 +3884,5 @@ export const FR: Record<string, string> = {
  "Select all": "Tout sélectionner",
  "{count} selected, total {amount}": "{count} sélectionné(s), total {amount}",
  "Tick the payments this transfer covers.": "Cochez les paiements couverts par ce virement.",
+ "Academics": "Académique",
 };
