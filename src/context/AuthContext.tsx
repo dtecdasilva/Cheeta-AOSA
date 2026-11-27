@@ -53,6 +53,18 @@ export function AuthProvider({ children, initialUser }: { children: React.ReactN
   // home page) the session is re-read on each page change to follow signing in and out.
   const seeded = initialUser !== undefined;
   const inPortal = /^\/(admin|institution|student)(\/|$)/.test(pathname ?? "");
+  // Inside a portal the user came from the server, but it can change underneath the page: an applicant who
+  // gives their name in the profile has a new name on the account. Re-read the session after each move
+  // between pages (the first render already has it), so the name at the top of the screen follows.
+  const first = useRef(true);
+  useEffect(() => {
+    if (first.current) {
+      first.current = false;
+      return;
+    }
+    if (seeded && inPortal) refresh();
+  }, [refresh, pathname, seeded, inPortal]);
+
   useEffect(() => {
     if (seeded || inPortal) return;
     // A deliberate synchronization with an external system (the session API), not a pattern that needs

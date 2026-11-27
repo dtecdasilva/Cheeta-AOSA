@@ -184,12 +184,25 @@ export function createApiCollection<T extends { id: string }>(name: string, seed
   const seedItems: T[] = [];
   let items: T[] | null = null;
   let started = false;
+  let loading = false;
+  let loadedAt = 0;
   let error: string | null = null;
   const listeners = new Set<() => void>();
   const notify = () => listeners.forEach((l) => l());
   const current = () => items ?? seedItems;
 
   async function fetchAll() {
+    if (loading) return;
+    loading = true;
+    try {
+      await fetchPages();
+    } finally {
+      loading = false;
+      loadedAt = Date.now();
+    }
+  }
+
+  async function fetchPages() {
     try {
       const out: T[] = [];
       let total: number | undefined;
@@ -232,6 +245,23 @@ export function createApiCollection<T extends { id: string }>(name: string, seed
     void fetchAll();
   }
 
+  /**
+   * A list is read from the server when a screen first needs it and then kept. Other people (a student
+   * who has just registered, an applicant who has just applied) change it behind this browser's back, so a
+   * screen that opens, or a tab that comes back into view, after it has gone stale reads it again. The list
+   * on screen stays put until the new one arrives.
+   */
+  const STALE_MS = 10_000;
+  function refreshIfStale() {
+    if (!started || loading || typeof window === "undefined") return;
+    if (Date.now() - loadedAt > STALE_MS) void fetchAll();
+  }
+  if (typeof window !== "undefined") {
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible" && listeners.size) refreshIfStale();
+    });
+  }
+
   /** Sends a change; undoes it on screen and records why if the server says no. */
   async function send(method: "POST" | "PATCH" | "DELETE", url: string, body: Record<string, unknown> | null, undo: () => void, done?: (row: Record<string, unknown>) => void) {
     try {
@@ -255,6 +285,7 @@ export function createApiCollection<T extends { id: string }>(name: string, seed
   function subscribe(listener: () => void) {
     listeners.add(listener);
     ensureLoaded();
+    refreshIfStale();
     return () => {
       listeners.delete(listener);
     };
