@@ -3873,4 +3873,5 @@ export const FR: Record<string, string> = {
  "Don't group": "Ne pas regrouper",
  "Lines": "Lignes",
  "Application fees to confirm": "Frais de dossier à confirmer",
+ "Academics": "Académique",
 };
