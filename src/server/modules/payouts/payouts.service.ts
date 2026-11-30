@@ -1,6 +1,6 @@
 import "server-only";
 import { z } from "zod";
-import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, inArray, sql } from "drizzle-orm";
 import { getDb, type Executor } from "@/server/db/client";
 import {
   applicationInstitutions,
@@ -233,6 +233,14 @@ export async function recordPayout(user: PublicUser, input: unknown) {
     } else if (v.amount === undefined) {
       throw new ValidationError({ amount: "Enter the amount paid." });
     }
+    if (listed.length) {
+      // A payout recorded as a plain amount marks no payment as paid, so ticking payments now could pay the same
+      // ones a second time. Those earlier payouts are tied to what they settled first.
+      const loose = await looseAmountPayouts(tx, inst.id);
+      if (loose.length) {
+        throw new ValidationError({ items: `An earlier payout (${loose.map((p) => `${p.reference}, ${p.amount.toLocaleString("en-US")} XAF`).join("; ")}) isn't tied to the payments it settled yet. Tie it to them first so nothing is counted twice.` });
+      }
+    }
     const amount = listed.length ? listed.reduce((t, i) => t + i.amount, 0) : v.amount!;
     if (listed.length && v.amount !== undefined && v.amount !== amount) throw new ValidationError({ amount: `The payments chosen add up to ${amount.toLocaleString("en-US")} XAF, not ${v.amount.toLocaleString("en-US")}.` });
     if (amount > balance.owed) {
@@ -274,6 +282,46 @@ export async function recordPayout(user: PublicUser, input: unknown) {
       action: { label: "Payouts", href: "/institution/payouts" },
     });
     return row;
+  });
+}
+
+/** Live payouts recorded as a plain amount: no payment is listed against them. */
+async function looseAmountPayouts(db: Executor, institutionId: string) {
+  const live = await db.select({ id: institutionPayouts.id, amount: institutionPayouts.amount, reference: institutionPayouts.reference }).from(institutionPayouts).where(and(eq(institutionPayouts.institutionId, institutionId), sql`${institutionPayouts.cancelledAt} IS NULL`));
+  if (!live.length) return [];
+  const withItems = await db.select({ payoutId: institutionPayoutItems.payoutId }).from(institutionPayoutItems).where(and(eq(institutionPayoutItems.active, true), inArray(institutionPayoutItems.payoutId, live.map((p) => p.id))));
+  const tied = new Set(withItems.map((i) => i.payoutId));
+  return live.filter((p) => !tied.has(p.id));
+}
+
+const allocateSchema = z.object({
+  items: z.array(z.object({ kind: z.enum(["FEE", "TUITION"]), paymentId: requiredText(100) })).min(1, "Tick the payments this payout settled.").max(500),
+});
+
+/**
+ * Ties a payout that was recorded as a plain amount to the payments it settled. Nothing is paid or unpaid by this:
+ * the money is already out. It only records which applicants' payments it covered, so they stop showing as unpaid
+ * and can't be paid again. The payments chosen must add up to exactly the payout.
+ */
+export async function allocatePayout(user: PublicUser, id: string, input: unknown) {
+  const v = parseWith(allocateSchema, input);
+  return getDb().transaction(async (tx) => {
+    const [p] = await tx.select().from(institutionPayouts).where(eq(institutionPayouts.id, id)).for("update").limit(1);
+    if (!p) throw new NotFoundError("Payout");
+    if (p.cancelledAt) throw new ConflictError("This payout was cancelled.");
+    const [already] = await tx.select({ n: count() }).from(institutionPayoutItems).where(and(eq(institutionPayoutItems.payoutId, id), eq(institutionPayoutItems.active, true)));
+    if (already.n > 0) throw new ConflictError("This payout already lists its payments.");
+    const wanted = new Set(v.items.map((i) => `${i.kind}:${i.paymentId}`));
+    if (wanted.size !== v.items.length) throw new ValidationError({ items: "The same payment is listed twice." });
+    const available = (await earnings(tx, p.institutionId)).filter((e) => !e.payoutId);
+    const chosen = [...wanted].map((key) => available.find((e) => `${e.itemKind}:${e.id}` === key));
+    if (chosen.some((c) => !c)) throw new ValidationError({ items: "One of the payments isn't owed to this institution, or is already in another payout. Reload and choose again." });
+    const rows = chosen as NonNullable<(typeof chosen)[number]>[];
+    const total = rows.reduce((t, e) => t + e.amount, 0);
+    if (total !== p.amount) throw new ValidationError({ items: `The payments chosen add up to ${total.toLocaleString("en-US")} XAF; this payout was ${p.amount.toLocaleString("en-US")} XAF. Choose payments that add up to exactly that.` });
+    await tx.insert(institutionPayoutItems).values(rows.map((e) => ({ id: newId("pit"), payoutId: id, kind: e.itemKind, paymentId: e.id, amount: e.amount })));
+    await audit(tx, { action: "allocate", entityType: "institution-payout", entityId: id, institutionId: p.institutionId, before: { payments: 0 }, after: { payments: rows.length, reference: p.reference } });
+    return { id, payments: rows.length };
   });
 }
 

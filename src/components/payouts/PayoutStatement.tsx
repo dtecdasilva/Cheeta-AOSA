@@ -39,7 +39,7 @@ const day = (iso: string | null) => (iso ? iso.slice(0, 10) : "—");
  * tuition) and every payout. Shown to Cheeta administration and to the
  * institution itself.
  */
-export function PayoutStatement({ s, onCancel }: { s: Statement; onCancel?: (p: PayoutRow) => void }) {
+export function PayoutStatement({ s, onCancel, onAllocate }: { s: Statement; onCancel?: (p: PayoutRow) => void; onAllocate?: (p: PayoutRow) => void }) {
   const tr = useT();
   const b = s.balance;
   return (
@@ -110,6 +110,11 @@ export function PayoutStatement({ s, onCancel }: { s: Statement; onCancel?: (p: 
                   </Td>
                   {onCancel && (
                     <Td>
+                      {!p.cancelled && onAllocate && !p.items?.length && (
+                        <button type="button" onClick={() => onAllocate(p)} className="mr-4 text-sm underline underline-offset-4">
+                          {tr("Tie to payments")}
+                        </button>
+                      )}
                       {!p.cancelled && (
                         <button type="button" onClick={() => onCancel(p)} className="text-sm text-[var(--color-danger)] underline underline-offset-4">
                           {tr("Cancel")}

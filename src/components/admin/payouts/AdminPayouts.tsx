@@ -191,6 +191,8 @@ function RecordPayout({ balance, onClose, onDone }: { balance: Statement["balanc
   const tr = useT();
   const [accounts, setAccounts] = useState<Statement["payoutAccounts"] | null>(null);
   const [unpaid, setUnpaid] = useState<Statement["earned"]>([]);
+  const [paidAlready, setPaidAlready] = useState<{ e: Statement["earned"][number]; reference: string }[]>([]);
+  const [loose, setLoose] = useState<{ reference: string; amount: number }[]>([]);
   const [mode, setMode] = useState<"amount" | "payments">("payments");
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [form, setForm] = useState({ amount: String(balance.owed), paidOn: today(), reference: "", payoutAccountId: "", note: "" });
@@ -204,7 +206,10 @@ function RecordPayout({ balance, onClose, onDone }: { balance: Statement["balanc
       .then((b) => {
         const list: Statement["payoutAccounts"] = b?.data?.payoutAccounts ?? [];
         setAccounts(list);
-        setUnpaid(((b?.data?.earned ?? []) as Statement["earned"]).filter((e) => !e.payoutId));
+        const st = (b?.data ?? { earned: [], payouts: [] }) as Statement;
+        setUnpaid(st.earned.filter((e) => !e.payoutId));
+        setPaidAlready(st.earned.filter((e) => e.payoutId).map((e) => ({ e, reference: st.payouts.find((p) => p.id === e.payoutId)?.reference ?? "" })));
+        setLoose(st.payouts.filter((p) => !p.cancelled && !p.items?.length).map((p) => ({ reference: p.reference, amount: p.amount })));
         if (list.length === 1) setForm((f) => ({ ...f, payoutAccountId: list[0].id }));
       })
       .catch(() => setAccounts([]));
@@ -270,6 +275,11 @@ function RecordPayout({ balance, onClose, onDone }: { balance: Statement["balanc
             </div>
           </div>
         )}
+        {byPayments && loose.length > 0 && (
+          <p role="alert" className="sm:col-span-2 rounded-lg border border-[var(--color-line-strong)] bg-[var(--color-paper)] px-3 py-2 text-sm text-[var(--color-ink)]">
+            {tr("Earlier payouts recorded as an amount ({list}) aren't tied to payments yet. Tie them to the payments they settled first (Payouts → Statement), so nothing is paid twice.", { list: loose.map((p) => `${p.reference}, ${money(p.amount)}`).join("; ") })}
+          </p>
+        )}
         {byPayments ? (
           <div className="sm:col-span-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -281,6 +291,18 @@ function RecordPayout({ balance, onClose, onDone }: { balance: Statement["balanc
             <div className="mt-2 max-h-72 overflow-y-auto rounded-xl border border-[var(--color-line)]">
               <table className="w-full text-sm">
                 <tbody>
+                  {paidAlready.map(({ e, reference }) => (
+                    <tr key={keyOf(e)} className="border-b border-[var(--color-line)] text-[var(--color-ink-faint)] last:border-0">
+                      <td className="w-10 px-3 py-2">
+                        <input type="checkbox" disabled checked aria-label={`${e.student} ${e.reference}`} />
+                      </td>
+                      <td className="px-2 py-2">
+                        {e.student}
+                        <span className="block text-xs">{tr(e.kind)} · {e.reference} · {tr("Paid in")} {reference}</span>
+                      </td>
+                      <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">{money(e.amount)}</td>
+                    </tr>
+                  ))}
                   {unpaid.map((e) => (
                     <tr key={keyOf(e)} className="border-b border-[var(--color-line)] last:border-0">
                       <td className="w-10 px-3 py-2">
