@@ -62,7 +62,6 @@ const NAV_SECTIONS: { title: string | null; items: NavItem[] }[] = [
   {
     title: "Applications",
     items: [
-      { label: "Upload Requirements", href: "/institution/uploads/requirements", icon: Upload },
       { label: "Student Applications", href: "/institution/applications", icon: FileText, badge: "applications" },
       { label: "Acknowledged Applications", href: "/institution/applications/acknowledged", icon: BadgeCheck },
       { label: "Rejected Applications", href: "/institution/applications/rejected", icon: X },
@@ -76,8 +75,6 @@ const NAV_SECTIONS: { title: string | null; items: NavItem[] }[] = [
       { label: "Application Fees", href: "/institution/payments", icon: Receipt },
       { label: "Tuition Verification", href: "/institution/tuition", icon: BadgeCheck },
       { label: "Payouts", href: "/institution/payouts", icon: HandCoins },
-      { label: "Payout Accounts", href: "/institution/payment-methods", icon: CreditCard },
-      { label: "Billing", href: "/institution/billing", icon: Wallet },
     ],
   },
   {
@@ -95,6 +92,15 @@ const NAV_SECTIONS: { title: string | null; items: NavItem[] }[] = [
     items: [
       { label: "Manage Users", href: "/institution/staff", icon: Users },
       { label: "Audit log", href: "/institution/audit", icon: History, adminOnly: true },
+    ],
+  },
+  // Set up once and rarely visited again, so they sit at the bottom, out of the daily menu.
+  {
+    title: "Settings",
+    items: [
+      { label: "Upload Requirements", href: "/institution/uploads/requirements", icon: Upload },
+      { label: "Payout Accounts", href: "/institution/payment-methods", icon: CreditCard },
+      { label: "Billing", href: "/institution/billing", icon: Wallet },
     ],
   },
 ];

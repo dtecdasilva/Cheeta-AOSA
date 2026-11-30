@@ -3885,4 +3885,5 @@ export const FR: Record<string, string> = {
  "{count} selected, total {amount}": "{count} sélectionné(s), total {amount}",
  "Tick the payments this transfer covers.": "Cochez les paiements couverts par ce virement.",
  "Academics": "Académique",
+ "Settings": "Paramètres",
 };
