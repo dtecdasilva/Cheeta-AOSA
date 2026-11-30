@@ -3889,4 +3889,5 @@ export const FR: Record<string, string> = {
  "Which payments did {reference} settle?": "Quels paiements {reference} a-t-il réglés ?",
  "This payout of {amount} was recorded as an amount only. Tick the payments it covered, adding up to exactly that. The money isn't paid again: they simply stop showing as unpaid.": "Ce versement de {amount} a été enregistré comme simple montant. Cochez les paiements qu'il couvrait, pour exactement ce total. L'argent n'est pas versé à nouveau : ces paiements cessent simplement d'apparaître comme impayés.",
  "Earlier payouts recorded as an amount ({list}) aren't tied to payments yet. Tie them to the payments they settled first (Payouts → Statement), so nothing is paid twice.": "Des versements précédents enregistrés comme simple montant ({list}) ne sont pas encore associés à des paiements. Associez-les d'abord aux paiements qu'ils ont réglés (Versements → Relevé), pour que rien ne soit payé deux fois.",
+ "Settings": "Paramètres",
 };
