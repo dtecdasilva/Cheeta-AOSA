@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { Card } from "@/components/ui";
 import { Field, FormError, PrimaryButton, SecondaryButton, SelectInput, TextArea, TextInput } from "@/components/Form";
 import { useT } from "@/lib/i18n/client";
+import { useConfirm } from "@/components/ConfirmProvider";
 
 interface Candidate {
   resultId: string;
@@ -31,6 +32,7 @@ interface Candidates {
  */
 export default function ProvisionalOffer() {
   const tr = useT();
+  const { confirm: ask } = useConfirm();
   const router = useRouter();
   const [data, setData] = useState<Candidates | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -62,6 +64,7 @@ export default function ProvisionalOffer() {
 
   async function submit() {
     if (!picked) return;
+    if (!(await ask({ message: tr("Send this provisional offer to the applicant?"), confirmLabel: "Send offer" }))) return;
     setBusy(true);
     setError(null);
     setFieldErrors({});

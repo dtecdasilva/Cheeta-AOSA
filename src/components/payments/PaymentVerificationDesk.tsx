@@ -12,6 +12,7 @@ import { confirmationText, confirmationTone } from "@/lib/payments/confirmation"
 import { VERIFICATION_META, usePaymentRecords, type Decision, type PaymentFilters, type PaymentRecord } from "@/lib/payments/records";
 import { formatDate, formatDateTime } from "@/lib/utils";
 import { useT } from "@/lib/i18n/client";
+import { useConfirm } from "@/components/ConfirmProvider";
 
 /**
  * Cheeta administration's desk for verifying the payments applicants
@@ -33,6 +34,7 @@ const NO_FILTERS: PaymentFilters = { approval: "AWAITING", confirmation: "", ins
 
 export function PaymentVerificationDesk() {
   const tr = useT();
+  const { confirm: ask } = useConfirm();
   const money = useMoneyFormat();
   const [filters, setFilters] = useState<PaymentFilters>(NO_FILTERS);
   const [search, setSearch] = useState("");
@@ -85,6 +87,7 @@ export function PaymentVerificationDesk() {
       if (!standard && !text.trim()) return setProblem(tr("Say why the payment is rejected. The applicant sees this."));
       decision = { decision: "reject", reasonId: standard, reason: text.trim() || undefined };
     }
+    if (!(await ask({ message: pending.action === "approve" ? tr("Approve {applicantName}'s payment? The bank code is issued and the institution can see them as paid.", { applicantName: p.applicantName }) : pending.action === "reject" ? tr("Reject {applicantName}'s payment? They are told why.", { applicantName: p.applicantName }) : tr("Put {applicantName}'s payment back in the queue?", { applicantName: p.applicantName }), confirmLabel: pending.action === "approve" ? "Approve" : pending.action === "reject" ? "Reject" : "Reopen", tone: pending.action === "reject" ? "danger" : "primary" }))) return;
     setSaving(true);
     const result = await decide(p.id, decision);
     setSaving(false);

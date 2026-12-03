@@ -146,7 +146,7 @@ async function payoutsOf(db: Executor, institutionId?: string) {
     .leftJoin(recorder, eq(recorder.id, institutionPayouts.recordedBy))
     .where(institutionId ? eq(institutionPayouts.institutionId, institutionId) : undefined)
     .orderBy(desc(institutionPayouts.paidOn), desc(institutionPayouts.createdAt))
-    .limit(institutionId ? 500 : 50);
+    .limit(500);
   const items = rows.length
     ? await db.select().from(institutionPayoutItems).where(inArray(institutionPayoutItems.payoutId, rows.map((r) => r.p.id)))
     : [];

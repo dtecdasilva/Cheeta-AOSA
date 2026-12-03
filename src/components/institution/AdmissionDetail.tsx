@@ -8,10 +8,12 @@ import { formatDate, formatDateTime } from "@/lib/utils";
 import { Card, DescriptionList } from "@/components/ui";
 import { Field, FormError, PrimaryButton, SecondaryButton, TextArea } from "@/components/Form";
 import { useT } from "@/lib/i18n/client";
+import { useConfirm } from "@/components/ConfirmProvider";
 
 /** One admission, from /api/institution/admissions/:id. */
 export default function AdmissionDetail({ id }: { id: string }) {
   const tr = useT();
+  const { confirm: ask } = useConfirm();
   const [admission, setAdmission] = useState<AdmissionListItem | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState("");
@@ -23,6 +25,7 @@ export default function AdmissionDetail({ id }: { id: string }) {
       setActionError(tr("Say why the offer is withdrawn."));
       return;
     }
+    if (!(await ask({ message: decision === "met" ? tr("Confirm that the applicant has met the conditions of the offer?") : tr("Withdraw the offer? The applicant is told why."), confirmLabel: decision === "met" ? "Confirm" : "Withdraw offer", tone: decision === "met" ? "primary" : "danger" }))) return;
     setBusy(true);
     setActionError(null);
     try {

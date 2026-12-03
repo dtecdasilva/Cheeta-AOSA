@@ -6,6 +6,7 @@ import { PAYMENT_METHOD_TYPE_LABELS, VERIFICATION_LABELS, type MethodVerificatio
 import { Pill, Row, RowAction } from "@/components/ui";
 import { InstitutionListShell } from "./InstitutionListShell";
 import { useT } from "@/lib/i18n/client";
+import { useConfirm } from "@/components/ConfirmProvider";
 
 export const VERIFICATION_TONE: Record<MethodVerification, "success" | "warning" | "danger"> = { VERIFIED: "success", PENDING: "warning", REJECTED: "danger" };
 
@@ -17,12 +18,13 @@ export const VERIFICATION_TONE: Record<MethodVerification, "success" | "warning"
  */
 export default function PaymentMethodsList() {
   const tr = useT();
+  const { confirm } = useConfirm();
   const { user } = useAuth();
   const canEdit = user?.role === "INSTITUTION_ADMIN";
   const { items, error, setStatus, remove } = useInstitutionList<PaymentMethod>("payment-methods");
 
-  function confirmRemove(m: PaymentMethod) {
-    if (window.confirm(tr("Delete \"{label}\"? This can't be undone.", { label: m.label }))) void remove(m.id);
+  async function confirmRemove(m: PaymentMethod) {
+    if (await confirm({ message: tr("Delete \"{label}\"? This can't be undone.", { label: m.label }), confirmLabel: "Delete", tone: "danger" })) void remove(m.id);
   }
 
   return (

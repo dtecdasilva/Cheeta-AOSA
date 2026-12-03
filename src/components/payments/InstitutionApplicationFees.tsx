@@ -13,6 +13,7 @@ import { useAuth } from "@/context/AuthContext";
 import { buttonClass } from "@/lib/ui/button";
 import { formatDate } from "@/lib/utils";
 import { useT } from "@/lib/i18n/client";
+import { useConfirm } from "@/components/ConfirmProvider";
 
 type PaidFee = Extract<InstitutionFee, { state: "PAID" }>;
 
@@ -30,6 +31,7 @@ type PaidFee = Extract<InstitutionFee, { state: "PAID" }>;
  */
 export function InstitutionApplicationFees() {
   const tr = useT();
+  const { confirm: ask } = useConfirm();
   const money = useMoneyFormat();
   const [search, setSearch] = useState("");
   const [q, setQ] = useState("");
@@ -44,6 +46,7 @@ export function InstitutionApplicationFees() {
   const [reporting, setReporting] = useState<PaidFee | null>(null);
 
   async function confirm(fee: PaidFee) {
+    if (!(await ask({ message: tr("Confirm that {name}'s application fee reached your account? You can't acknowledge the application without this.", { name: fee.displayName }), confirmLabel: "Confirm received" }))) return;
     setWorking(fee.id);
     setNotice(null);
     const r = await confirmPayment(fee.id, "verify");
@@ -175,12 +178,13 @@ export function InstitutionApplicationFees() {
                   </Td>
                   <Td className="whitespace-nowrap">
                     <div className="flex flex-col items-start gap-1.5">
+                      {!fee.sent && fee.confirmation.status === "PENDING" && <p className="max-w-[12rem] whitespace-normal text-xs text-[var(--color-ink-soft)]">{tr("Cheeta hasn't paid this out yet.")}</p>}
                       {fee.confirmation.status !== "VERIFIED" && (
-                        <button type="button" disabled={working === fee.id} onClick={() => void confirm(fee)} className={buttonClass("primary")}>
+                        <button type="button" disabled={working === fee.id || !fee.sent} title={fee.sent ? undefined : tr("You can confirm once Cheeta records the payout.")} onClick={() => void confirm(fee)} className={buttonClass("primary")}>
                           {working === fee.id ? tr("Confirming…") : tr("Confirm received")}
                         </button>
                       )}
-                      {fee.confirmation.status !== "NOT_RECEIVED" && (
+                      {fee.confirmation.status !== "NOT_RECEIVED" && fee.sent && (
                         <button type="button" onClick={() => setReporting(fee)} className="text-sm text-[var(--color-ink)] underline underline-offset-4">
                           {fee.confirmation.status === "VERIFIED" ? tr("Change to not received") : tr("Not received")}
                         </button>
@@ -241,7 +245,7 @@ function NotReceivedDialog({ fee, onClose, onDone }: { fee: PaidFee | null; onCl
   return (
     <dialog ref={dialog} aria-labelledby="not-received-title" onClose={onClose} className="m-auto w-[calc(100%-2rem)] max-w-md rounded-2xl border border-[var(--color-line)] bg-[var(--color-surface)] p-0 text-[var(--color-ink)] shadow-xl backdrop:bg-black/40">
       {fee && (
-        <form
+        <form data-no-confirm
           className="p-5 sm:p-6"
           onSubmit={(e) => {
             e.preventDefault();
@@ -301,7 +305,7 @@ function FeeBankCodeLookup() {
       <h2 id="bank-code-lookup" className="font-semibold text-base text-[var(--color-ink)]">
         {tr("Find a paid applicant by bank code")}
       </h2>
-      <form
+      <form data-no-confirm
         className="mt-3 flex flex-wrap items-end gap-3"
         onSubmit={(e) => {
           e.preventDefault();

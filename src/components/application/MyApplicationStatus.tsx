@@ -10,6 +10,7 @@ import { ToneBadge } from "@/components/admin/ui";
 import { confirmationText, confirmationTone } from "@/lib/payments/confirmation";
 import { formatDate, formatDateTime } from "@/lib/utils";
 import { useT } from "@/lib/i18n/client";
+import { useConfirm } from "@/components/ConfirmProvider";
 
 /**
  * Where each of the applicant's applications stands, from
@@ -50,6 +51,7 @@ export default function MyApplicationStatus() {
 
 function ApplicationCard({ app, respond }: { app: MyApplication; respond: (decision: "accept" | "decline") => Promise<{ ok: true } | { ok: false; error: string }> }) {
   const tr = useT();
+  const { confirm } = useConfirm();
   const [working, setWorking] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const rejection = app.status === "I_REJECTED" ? [...app.history].reverse().find((h) => h.status === "I_REJECTED") : undefined;
@@ -57,7 +59,8 @@ function ApplicationCard({ app, respond }: { app: MyApplication; respond: (decis
 
   async function answer(decision: "accept" | "decline") {
     if (working) return;
-    if (decision === "decline" && !window.confirm(tr("Decline the offer from {name}? This can't be undone.", { name: tr(app.institution.name) }))) return;
+    const message = decision === "decline" ? tr("Decline the offer from {name}? This can't be undone.", { name: tr(app.institution.name) }) : tr("Accept the offer from {name}?", { name: tr(app.institution.name) });
+    if (!(await confirm({ message, confirmLabel: decision === "decline" ? "Decline offer" : "Accept offer", tone: decision === "decline" ? "danger" : "primary" }))) return;
     setWorking(true);
     setError(null);
     const result = await respond(decision);

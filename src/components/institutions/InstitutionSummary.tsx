@@ -10,6 +10,7 @@ import type { InstitutionListing } from "@/lib/institutionDiscovery/data";
 import { buttonClass } from "@/lib/ui/button";
 import InstitutionSummaryCard from "./InstitutionSummaryCard";
 import { useT } from "@/lib/i18n/client";
+import { useConfirm } from "@/components/ConfirmProvider";
 
 /**
  * Every institution on the applicant's application, at a glance, from
@@ -19,6 +20,7 @@ import { useT } from "@/lib/i18n/client";
  */
 export function InstitutionSummary() {
   const tr = useT();
+  const { confirm } = useConfirm();
   const mine = useMyApplications();
   const { fees, reload: reloadFees } = useMyFees();
   const [listings, setListings] = useState<InstitutionListing[]>([]);
@@ -38,7 +40,7 @@ export function InstitutionSummary() {
 
   async function remove(application: MyApplication) {
     if (busyId) return;
-    if (!window.confirm(tr("Remove {name} from your application? Its program choices and uploaded documents will be removed too.", { name: tr(application.institution.name) }))) return;
+    if (!(await confirm({ message: tr("Remove {name} from your application? Its program choices and uploaded documents will be removed too.", { name: tr(application.institution.name) }), confirmLabel: "Remove", tone: "danger" }))) return;
     setProblem(null);
     setBusyId(application.id);
     const result = await mine.remove(application.id);

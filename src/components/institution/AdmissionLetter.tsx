@@ -7,6 +7,7 @@ import { formatDateTime } from "@/lib/utils";
 import { Card } from "@/components/ui";
 import { FormError, PrimaryButton, SecondaryButton } from "@/components/Form";
 import { useT } from "@/lib/i18n/client";
+import { useConfirm } from "@/components/ConfirmProvider";
 
 type Letter = AdmissionLetterContent & { text: ReturnType<typeof letterText>; issued: boolean; pdfUrl: string };
 
@@ -17,6 +18,7 @@ type Letter = AdmissionLetterContent & { text: ReturnType<typeof letterText>; is
  */
 export default function AdmissionLetter({ id }: { id: string }) {
   const tr = useT();
+  const { confirm } = useConfirm();
   const { user } = useAuth();
   const [letter, setLetter] = useState<Letter | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -39,7 +41,7 @@ export default function AdmissionLetter({ id }: { id: string }) {
   }, [load]);
 
   async function reissue() {
-    if (!window.confirm(tr("Issue a new letter in place of the current one? Use this after correcting the applicant's details. The current PDF will no longer open."))) return;
+    if (!(await confirm({ message: tr("Issue a new letter in place of the current one? Use this after correcting the applicant's details. The current PDF will no longer open."), confirmLabel: "Issue new letter", tone: "danger" }))) return;
     setWorking(true);
     setError(null);
     try {

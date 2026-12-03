@@ -10,7 +10,7 @@ import type { PublicUser } from "@/lib/auth/users";
 import { maskAccountName, normalizeBankCode } from "@/lib/payments/privacy";
 import type { ApplicationStatus } from "@/lib/types";
 import { getDb, type Executor } from "@/server/db/client";
-import { applicationComments, applicationDocuments, applicationInstitutions, applications, applicationStatusEvents, demographicProfiles, educationRecords, examinationRecords, examinationResults, examinationSittings, feePayments, parameters, programChoices, programs, users } from "@/server/db/schema";
+import { institutionPayoutItems, applicationComments, applicationDocuments, applicationInstitutions, applications, applicationStatusEvents, demographicProfiles, educationRecords, examinationRecords, examinationResults, examinationSittings, feePayments, parameters, programChoices, programs, users } from "@/server/db/schema";
 import { newId } from "@/server/db/ids";
 import { audit } from "@/server/audit/audit";
 import { hasPermission } from "@/server/auth/access";
@@ -270,6 +270,8 @@ export async function getForInstitution(user: PublicUser, id: string) {
   await assertPermission(db, user, "review");
   const app = await loadForInstitution(db, user, id);
   const approved = app.payments.find((p) => p.approval === "APPROVED");
+  const approvedIds = app.payments.filter((p) => p.approval === "APPROVED").map((p) => p.id);
+  const sentFlag = approvedIds.length > 0 && (await sentToInstitution(db, approvedIds)).size === approvedIds.length;
   const submitted = !EDITABLE_STATUSES.includes(app.status as ApplicationStatus);
   const [applicant] = await db.select({ id: users.id, fullName: users.fullName, email: users.email, phone: users.phone }).from(users).where(eq(users.id, app.application.applicantId)).limit(1);
 
@@ -355,6 +357,8 @@ export async function getForInstitution(user: PublicUser, id: string) {
       account: approved.paymentAccount ? { label: approved.paymentAccount.label, provider: approved.paymentAccount.provider, accountNumber: approved.paymentAccount.accountNumber } : null,
       approvedAt: approved.reviewedAt,
       // "Verified by <institution>": the institution's own confirmation that it received the payment from Cheeta.
+      // Whether Cheeta has recorded paying this fee to the institution. Until it has, there is nothing to confirm.
+      sent: sentFlag,
       verification: { status: app.paymentVerification, note: app.paymentVerificationNote, by: nameOf(app.paymentVerifiedBy), institution: app.institution.name, at: app.paymentVerifiedAt },
     } : null,
     // Without "Student Payments & Uploads" a reviewer still sees whether the payment has been checked, not its details.
@@ -393,7 +397,7 @@ export async function getForInstitution(user: PublicUser, id: string) {
     // What can be done now, and if not, why not. The server checks the same again when it is attempted.
     actions: {
       // Confirm that the payment Cheeta approved has been received. Before or after the applicant submits.
-      verifyPayment: paymentCheckAction(app, abilities),
+      verifyPayment: paymentCheckAction(app, abilities, sentFlag),
       verifyUploads: abilities.verifyUploads && submitted && !FINAL_STATUSES.includes(app.status as ApplicationStatus),
       acknowledge: { allowed: abilities.acknowledge && !blocker, reason: abilities.acknowledge ? blocker : "Your staff account doesn't have permission to acknowledge applications." },
       reject: { allowed: abilities.reject && movesFor(app.status, "institution").includes("I_REJECTED"), reason: !abilities.reject ? "Your staff account doesn't have permission to reject applications." : movesFor(app.status, "institution").includes("I_REJECTED") ? null : `An application that is "${ADMIN_STATUS_LABELS[app.status as ApplicationStatus]}" can't be rejected.` },
@@ -487,9 +491,25 @@ const paymentCheckSchema = z.discriminatedUnion("decision", [
 ]);
 
 /** What the payment check may do now, and if not, why not. The server checks the same again when it is attempted. */
-function paymentCheckAction(app: LoadedApplication, abilities: Awaited<ReturnType<typeof abilitiesOf>>): { allowed: boolean; reason: string | null } {
+/**
+ * Which of these fee payments Cheeta has recorded paying out to the institution: they are listed in a live payout.
+ * An institution can only confirm it received money that Cheeta says it sent.
+ */
+async function sentToInstitution(db: Executor, paymentIds: string[]): Promise<Set<string>> {
+  if (!paymentIds.length) return new Set();
+  const rows = await db
+    .select({ id: institutionPayoutItems.paymentId })
+    .from(institutionPayoutItems)
+    .where(and(eq(institutionPayoutItems.kind, "FEE"), eq(institutionPayoutItems.active, true), inArray(institutionPayoutItems.paymentId, paymentIds)));
+  return new Set(rows.map((r) => r.id));
+}
+
+const NOT_SENT = "Cheeta AOSA hasn't recorded paying this application fee to your institution yet. You can confirm it once the payout is made.";
+
+function paymentCheckAction(app: LoadedApplication, abilities: Awaited<ReturnType<typeof abilitiesOf>>, sent: boolean): { allowed: boolean; reason: string | null } {
   if (!abilities.verifyPayment) return { allowed: false, reason: "Your staff account doesn't have permission to confirm payments." };
   if (!app.payments.some((p) => p.approval === "APPROVED")) return { allowed: false, reason: "Cheeta AOSA has not approved the application fee yet, so there is no payment to confirm." };
+  if (!sent) return { allowed: false, reason: NOT_SENT };
   // At any stage after that: it is a record of what the institution has received, so it can still be made (or corrected)
   // once the application has been decided. What it gates is acknowledging.
   return { allowed: true, reason: null };
@@ -510,7 +530,9 @@ export async function verifyPayment(user: PublicUser, id: string, input: unknown
   await db.transaction(async (tx) => {
     const abilities = await abilitiesOf(tx, user);
     const app = await loadForInstitution(tx, user, id);
-    const may = paymentCheckAction(app, abilities);
+    const approvedIds = app.payments.filter((p) => p.approval === "APPROVED").map((p) => p.id);
+    const sent = approvedIds.length > 0 && (await sentToInstitution(tx, approvedIds)).size === approvedIds.length;
+    const may = paymentCheckAction(app, abilities, sent);
     if (!may.allowed) {
       if (!abilities.verifyPayment) throw new ForbiddenError(`Confirming payments needs the "${NEEDS_PAYMENTS}" permission.`);
       throw new ConflictError(may.reason ?? "The payment can't be confirmed now.");
@@ -666,7 +688,7 @@ const firstNames = sql<string>`split_part(btrim(${users.fullName}), ' ', 1)`;
 function feeRows(db: Executor, institutionId: string) {
   const approved = db.$with("approved").as(
     db
-      .select({ applicationInstitutionId: feePayments.applicationInstitutionId, bankCode: feePayments.bankCode, applicationFee: feePayments.applicationFee, currency: feePayments.currency, approvedAt: feePayments.reviewedAt })
+      .select({ paymentId: feePayments.id, applicationInstitutionId: feePayments.applicationInstitutionId, bankCode: feePayments.bankCode, applicationFee: feePayments.applicationFee, currency: feePayments.currency, approvedAt: feePayments.reviewedAt })
       .from(feePayments)
       .where(eq(feePayments.approval, "APPROVED"))
   );
@@ -677,6 +699,9 @@ function feeRows(db: Executor, institutionId: string) {
 
 type FeeRow = {
   id: string;
+  paymentId?: string | null;
+  /** Cheeta has recorded paying this fee to the institution. */
+  sent?: boolean;
   reference: string;
   fullName: string;
   email: string;
@@ -712,6 +737,7 @@ function presentFee(r: FeeRow) {
       approvedAt: r.approvedAt,
       // Whether the institution has confirmed it received this payment from Cheeta.
       confirmation: { status: r.paymentVerification ?? ("PENDING" as const), note: r.paymentVerificationNote ?? "", at: r.paymentVerifiedAt ?? null },
+      sent: r.sent ?? false,
     };
   }
   return { state: "AWAITING" as const, id: r.id, displayName: maskAccountName(r.fullName, r.email) };
@@ -752,6 +778,7 @@ export async function listFeesForInstitution(user: PublicUser, req: NextRequest)
         reference: applicationInstitutions.reference,
         fullName: users.fullName,
         email: users.email,
+        paymentId: approved.paymentId,
         bankCode: approved.bankCode,
         applicationFee: approved.applicationFee,
         currency: approved.currency,
@@ -794,8 +821,9 @@ export async function listFeesForInstitution(user: PublicUser, req: NextRequest)
       .where(scope),
   ]);
   const programOf = await firstChoicePrograms(db, rows.filter((r) => r.bankCode).map((r) => r.id));
+  const sentIds = await sentToInstitution(db, rows.map((r) => r.paymentId).filter((x): x is string => !!x));
   return {
-    data: rows.map((r) => presentFee({ ...r, programName: programOf.get(r.id) })),
+    data: rows.map((r) => presentFee({ ...r, programName: programOf.get(r.id), sent: !!r.paymentId && sentIds.has(r.paymentId) })),
     meta: { page: query.page, pageSize: query.pageSize, total },
     summary: { awaiting: summary.all - summary.paid, paid: summary.paid, toConfirm: summary.toConfirm, confirmed: summary.confirmed, notReceived: summary.notReceived, applicationFees: summary.fees, currency: BASE_CURRENCY },
   };

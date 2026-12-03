@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import localFont from "next/font/local";
 import "./globals.css";
 import { AuthProvider } from "@/context/AuthContext";
+import { ConfirmProvider } from "@/components/ConfirmProvider";
 import { BRAND } from "@/lib/brand";
 import { I18nProvider } from "@/lib/i18n/client";
 import { getLang } from "@/lib/i18n/server";
@@ -44,7 +45,7 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
       <body suppressHydrationWarning className="min-h-full">
         <I18nProvider lang={lang}>
           <AuthProvider>
-            {children}
+            <ConfirmProvider>{children}</ConfirmProvider>
           </AuthProvider>
         </I18nProvider>
       </body>

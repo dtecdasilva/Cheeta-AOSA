@@ -54,7 +54,7 @@ export function BankCodeLookup({ institutionId, tuitionHref }: { institutionId: 
       <h2 id="bank-code-lookup" className="font-semibold text-base text-[var(--color-ink)]">
         {tr("Find a paid student by bank code")}
       </h2>
-      <form
+      <form data-no-confirm
         className="mt-3 flex flex-wrap items-end gap-3"
         onSubmit={(e) => {
           e.preventDefault();

@@ -9,6 +9,7 @@ import { SYSTEM_NAV } from "./ReferenceManagers";
 import { BASE_CURRENCY, currencyStore, rateStore, type AdminCurrency, type AdminExchangeRate, type RateRecord } from "@/lib/admin/reference";
 import { formatDate, formatDateTime } from "@/lib/utils";
 import { useT } from "@/lib/i18n/client";
+import { useConfirm } from "@/components/ConfirmProvider";
 
 const DAY = 86_400_000;
 const STALE_DAYS = 45;
@@ -243,6 +244,7 @@ export function ExchangeRates() {
 
 function RateEditRow({ rate, currency, onCancel, onSaved }: { rate: AdminExchangeRate; currency?: AdminCurrency; onCancel: () => void; onSaved: (msg: string) => void }) {
   const tr = useT();
+  const { confirm } = useConfirm();
   const [value, setValue] = useState(rate.xafPerUnit > 0 ? String(rate.xafPerUnit) : "");
   const [source, setSource] = useState(rate.source === "Not set" ? tr("BEAC reference rate") : rate.source);
   // Empty means "from now". A later date schedules the rate; an earlier one back-dates it.
@@ -260,7 +262,7 @@ function RateEditRow({ rate, currency, onCancel, onSaved }: { rate: AdminExchang
       setError(tr("Say where the rate comes from."));
       return;
     }
-    if (rate.xafPerUnit > 0 && Math.abs(n - rate.xafPerUnit) / rate.xafPerUnit > 0.25 && !window.confirm(tr("That's more than a 25% change from {xafPerUnit}. Save it anyway?", { xafPerUnit: rate.xafPerUnit }))) return;
+    if (rate.xafPerUnit > 0 && Math.abs(n - rate.xafPerUnit) / rate.xafPerUnit > 0.25 && !(await confirm({ message: tr("That's more than a 25% change from {xafPerUnit}. Save it anyway?", { xafPerUnit: rate.xafPerUnit }), confirmLabel: "Save anyway", tone: "danger" }))) return;
     // A new rate is a new record; the one it takes over from is left exactly as it was.
     setSaving(true);
     try {

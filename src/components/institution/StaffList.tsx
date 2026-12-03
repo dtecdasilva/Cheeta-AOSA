@@ -6,6 +6,7 @@ import { STAFF_PERMISSION_INFO, STAFF_ROLE_LABELS, type StaffMember } from "@/li
 import { Pill, Row, RowAction } from "@/components/ui";
 import { InstitutionListShell } from "./InstitutionListShell";
 import { useT } from "@/lib/i18n/client";
+import { useConfirm } from "@/components/ConfirmProvider";
 
 /**
  * The institution's users, from /api/institution/staff. Only an
@@ -14,13 +15,15 @@ import { useT } from "@/lib/i18n/client";
  */
 export default function StaffList() {
   const tr = useT();
+  const { confirm } = useConfirm();
   const { user } = useAuth();
   const canEdit = user?.role === "INSTITUTION_ADMIN";
   const { items, error, setStatus } = useInstitutionList<StaffMember>("staff");
 
-  function toggle(s: StaffMember) {
+  async function toggle(s: StaffMember) {
     const next = s.status === "ACTIVE" ? "INACTIVE" : "ACTIVE";
-    if (next === "INACTIVE" && !window.confirm(tr("Deactivate {fullName}? They will be signed out and can't sign in until reactivated.", { fullName: s.fullName }))) return;
+    const message = next === "INACTIVE" ? tr("Deactivate {fullName}? They will be signed out and can't sign in until reactivated.", { fullName: s.fullName }) : tr("Reactivate {fullName}?", { fullName: s.fullName });
+    if (!(await confirm({ message, confirmLabel: next === "INACTIVE" ? "Deactivate" : "Reactivate", tone: next === "INACTIVE" ? "danger" : "primary" }))) return;
     void setStatus(s.id, next);
   }
 

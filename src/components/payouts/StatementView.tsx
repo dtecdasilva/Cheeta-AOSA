@@ -7,6 +7,7 @@ import { PrimaryButton, SecondaryButton } from "@/components/Form";
 import { FormError } from "@/components/Form";
 import { money, PayoutStatement, type PayoutRow, type Statement } from "@/components/payouts/PayoutStatement";
 import { useT } from "@/lib/i18n/client";
+import { useConfirm } from "@/components/ConfirmProvider";
 
 /**
  * Loads one institution's payout statement from `url` and shows it. Cheeta
@@ -14,6 +15,7 @@ import { useT } from "@/lib/i18n/client";
  */
 export function StatementView({ url, admin = false }: { url: string; admin?: boolean }) {
   const tr = useT();
+  const { confirm, askReason } = useConfirm();
   const [s, setS] = useState<Statement | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -46,6 +48,7 @@ export function StatementView({ url, admin = false }: { url: string; admin?: boo
 
   async function tie() {
     if (!tying) return;
+    if (!(await confirm({ message: tr("Tie this payout to the ticked payments? They stop showing as unpaid."), confirmLabel: "Save" }))) return;
     setSaving(true);
     setTieError(null);
     const items = open.filter((e) => picked.has(keyOf(e))).map((e) => ({ kind: e.itemKind, paymentId: e.id }));
@@ -59,7 +62,7 @@ export function StatementView({ url, admin = false }: { url: string; admin?: boo
   }
 
   async function cancel(p: PayoutRow) {
-    const reason = window.prompt(tr("Why is the payout of {amount} to {institution} cancelled? It stays on record and the amount goes back on what is owed.", { amount: money(p.amount), institution: p.institutionName }));
+    const reason = await askReason({ message: tr("Why is the payout of {amount} to {institution} cancelled? It stays on record and the amount goes back on what is owed.", { amount: money(p.amount), institution: p.institutionName }), confirmLabel: "Cancel payout", tone: "danger" });
     if (!reason?.trim()) return;
     const res = await fetch(`/api/admin/payouts/${encodeURIComponent(p.id)}/cancel`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ reason: reason.trim() }) });
     const body = await res.json().catch(() => ({}));

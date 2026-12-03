@@ -6,6 +6,7 @@ import { Field, FormError, PrimaryButton, SecondaryButton, SelectInput, TextInpu
 import { ToneBadge } from "@/components/admin/ui";
 import { fromLocalInput as fromLocal, toLocalInput as toLocal, type WindowMode, type WindowState } from "@/lib/institution/applicationWindow";
 import { useT } from "@/lib/i18n/client";
+import { useConfirm } from "@/components/ConfirmProvider";
 
 /**
  * Whether the institution is accepting applications, and (for its
@@ -13,6 +14,7 @@ import { useT } from "@/lib/i18n/client";
  */
 export function ApplicationWindowCard({ canEdit }: { canEdit: boolean }) {
   const tr = useT();
+  const { confirm } = useConfirm();
   const [state, setState] = useState<WindowState | null>(null);
   const [editing, setEditing] = useState(false);
   const [form, setForm] = useState({ mode: "OPEN" as WindowMode, opensAt: "", closesAt: "", message: "" });
@@ -73,11 +75,11 @@ export function ApplicationWindowCard({ canEdit }: { canEdit: boolean }) {
         {canEdit && !editing && (
           <div className="flex flex-wrap gap-2">
             {state.open ? (
-              <SecondaryButton type="button" disabled={saving} onClick={() => window.confirm(tr("Close applications now? Applicants won't be able to add your institution or submit new applications until you open them again.")) && save({ mode: "CLOSED", opensAt: "", closesAt: "", message: state.message })}>
+              <SecondaryButton type="button" disabled={saving} onClick={async () => (await confirm({ message: tr("Close applications now? Applicants won't be able to add your institution or submit new applications until you open them again."), confirmLabel: "Close applications", tone: "danger" })) && save({ mode: "CLOSED", opensAt: "", closesAt: "", message: state.message })}>
                 {tr("Close applications")}
               </SecondaryButton>
             ) : (
-              <PrimaryButton type="button" disabled={saving} onClick={() => save({ mode: "OPEN", opensAt: "", closesAt: "", message: "" })}>
+              <PrimaryButton type="button" disabled={saving} onClick={async () => (await confirm({ message: tr("Open applications now? Applicants will be able to add your institution and submit applications."), confirmLabel: "Open applications" })) && save({ mode: "OPEN", opensAt: "", closesAt: "", message: "" })}>
                 {tr("Open applications now")}
               </PrimaryButton>
             )}

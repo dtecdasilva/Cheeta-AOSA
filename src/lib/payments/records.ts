@@ -181,6 +181,8 @@ export type InstitutionFee =
       approvedAt: string;
       /** Whether this institution has confirmed that it received the payment from Cheeta. */
       confirmation: PaymentConfirmation;
+      /** Cheeta has recorded paying this fee to the institution. Nothing can be confirmed before that. */
+      sent: boolean;
     };
 
 export interface InstitutionFeeSummary {

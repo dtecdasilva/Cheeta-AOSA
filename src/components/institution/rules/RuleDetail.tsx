@@ -9,6 +9,7 @@ import { Card, Pill } from "@/components/ui";
 import { FormError, PrimaryButton, SecondaryButton, TextInput } from "@/components/Form";
 import { formatDateTime } from "@/lib/utils";
 import { useT } from "@/lib/i18n/client";
+import { useConfirm } from "@/components/ConfirmProvider";
 
 function OutcomeTree({ o }: { o: Outcome }) {
   return (
@@ -28,6 +29,7 @@ function OutcomeTree({ o }: { o: Outcome }) {
 /** One rule (/api/institution/admission-rules/:id): its current version, its history, switching it on or off, and a test on an application. */
 export default function RuleDetail({ id, canEdit }: { id: string; canEdit: boolean }) {
   const tr = useT();
+  const { confirm } = useConfirm();
   const router = useRouter();
   const { data: rule, error, reload } = useRule(id);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -39,12 +41,13 @@ export default function RuleDetail({ id, canEdit }: { id: string; canEdit: boole
   if (!rule) return <Card padded>{tr("Loading…")}</Card>;
 
   async function setStatus(status: "ACTIVE" | "INACTIVE") {
+    if (!(await confirm({ message: status === "ACTIVE" ? tr("Activate this rule?") : tr("Deactivate this rule?") }))) return;
     const r = await updateRule(id, { status });
     if (r.ok) reload();
     else setActionError(r.error);
   }
   async function remove() {
-    if (!window.confirm(tr("Delete this rule? This can't be undone."))) return;
+    if (!(await confirm({ message: tr("Delete this rule? This can't be undone."), confirmLabel: "Delete", tone: "danger" }))) return;
     const r = await deleteRule(id);
     if (r.ok) router.push("/institution/rules");
     else setActionError(r.error);

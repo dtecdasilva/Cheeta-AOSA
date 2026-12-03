@@ -5,6 +5,7 @@ import { SectionHeading, TableFrame, Td, Th } from "@/components/ui";
 import { PrimaryButton, SelectInput } from "@/components/Form";
 import { formatCurrency, formatDate } from "@/lib/utils";
 import { useT } from "@/lib/i18n/client";
+import { useConfirm } from "@/components/ConfirmProvider";
 
 interface Subscription {
   id: string;
@@ -40,6 +41,7 @@ const link = "text-sm text-[var(--color-ink)] underline underline-offset-4 disab
  */
 export function DeliberationSubscriptions() {
   const tr = useT();
+  const { confirm: ask } = useConfirm();
   const [rows, setRows] = useState<Subscription[] | null>(null);
   const [feesSet, setFeesSet] = useState(true);
   const [institutions, setInstitutions] = useState<{ id: string; name: string }[]>([]);
@@ -70,6 +72,7 @@ export function DeliberationSubscriptions() {
   }, [load]);
 
   async function post(url: string, body: unknown, done: string) {
+    if (!(await ask({ message: tr("Do this now? {action}", { action: tr(done) }), confirmLabel: "Confirm" }))) return;
     setBusy(true);
     setError(null);
     setNotice(null);

@@ -12,6 +12,7 @@ import { useOptions } from "@/lib/institution/api";
 import { useApplicationReview, type ActionOutcome, type ReviewApplication, type ReviewDocument } from "@/lib/institution/applications";
 import { formatDate, formatDateTime } from "@/lib/utils";
 import { useT } from "@/lib/i18n/client";
+import { useConfirm } from "@/components/ConfirmProvider";
 import { SIDE_LABELS } from "@/lib/institution/uploadRequirements";
 import { confirmationText, confirmationTone } from "@/lib/payments/confirmation";
 
@@ -168,6 +169,7 @@ export default function ApplicationReview({ id }: { id: string }) {
 
 function DecisionPanel({ app, reasons, onAcknowledge, onReject }: { app: ReviewApplication; reasons: Reason[]; onAcknowledge: (note: string) => Promise<ActionOutcome>; onReject: (reasonId: string, note: string) => Promise<ActionOutcome> }) {
   const tr = useT();
+  const { confirm: ask } = useConfirm();
   const [mode, setMode] = useState<"acknowledge" | "reject" | null>(null);
   const [reasonId, setReasonId] = useState("");
   const [note, setNote] = useState("");
@@ -179,6 +181,7 @@ function DecisionPanel({ app, reasons, onAcknowledge, onReject }: { app: ReviewA
   async function confirm() {
     if (saving || !mode) return;
     if (mode === "reject" && !reasonId) return setError(tr("Choose a reason. The applicant is told it."));
+    if (!(await ask({ message: mode === "acknowledge" ? tr("Acknowledge this application? The applicant is told.") : tr("Reject this application? The applicant is told why."), confirmLabel: mode === "acknowledge" ? "Acknowledge" : "Reject", tone: mode === "reject" ? "danger" : "primary" }))) return;
     setSaving(true);
     setError(null);
     const result = mode === "acknowledge" ? await onAcknowledge(note.trim()) : await onReject(reasonId, note.trim());
@@ -244,6 +247,7 @@ function DecisionPanel({ app, reasons, onAcknowledge, onReject }: { app: ReviewA
  */
 function CancelDecisionPanel({ app, onCancel }: { app: ReviewApplication; onCancel: (kind: "acknowledgement" | "rejection", note: string) => Promise<ActionOutcome> }) {
   const tr = useT();
+  const { confirm: ask } = useConfirm();
   const kind = app.actions?.cancelAcknowledgement ? "acknowledgement" : "rejection";
   const [open, setOpen] = useState(false);
   const [note, setNote] = useState("");
@@ -253,6 +257,7 @@ function CancelDecisionPanel({ app, onCancel }: { app: ReviewApplication; onCanc
 
   async function confirm() {
     if (!note.trim()) return setError(tr("Say why. The applicant is told."));
+    if (!(await ask({ message: kind === "acknowledgement" ? tr("Withdraw the acknowledgement of this application? The applicant is told.") : tr("Withdraw the rejection of this application? The applicant is told."), confirmLabel: "Withdraw", tone: "danger" }))) return;
     setSaving(true);
     setError(null);
     const result = await onCancel(kind, note.trim());
@@ -304,6 +309,7 @@ function CancelDecisionPanel({ app, onCancel }: { app: ReviewApplication; onCanc
 
 function PaymentPanel({ app, onVerify }: { app: ReviewApplication; onVerify: (decision: "verify" | "not_received", note?: string) => Promise<ActionOutcome> }) {
   const tr = useT();
+  const { confirm: ask } = useConfirm();
   const money = useMoneyFormat();
   const p = app.payment!;
   const v = p.verification;
@@ -315,6 +321,7 @@ function PaymentPanel({ app, onVerify }: { app: ReviewApplication; onVerify: (de
 
   async function act(decision: "verify" | "not_received") {
     if (decision === "not_received" && !note.trim()) return setError(tr("Say what is wrong with the payment."));
+    if (!(await ask({ message: decision === "verify" ? tr("Confirm that you received this application fee from Cheeta AOSA?") : tr("Report this payment as not received? Cheeta AOSA is told."), confirmLabel: decision === "verify" ? "Confirm received" : "Report not received", tone: decision === "verify" ? "primary" : "danger" }))) return;
     setBusy(true);
     setError(null);
     const r = await onVerify(decision, decision === "not_received" ? note.trim() : undefined);
@@ -424,6 +431,7 @@ function DocumentsPanel({ app, reasons, onReview }: { app: ReviewApplication; re
 
 function DocumentRow({ doc, canReview, reasons, onReview }: { doc: ReviewDocument; canReview: boolean; reasons: Reason[]; onReview: (body: { decision: "approve" } | { decision: "reject"; reasonId?: string; reason?: string }) => Promise<ActionOutcome> }) {
   const tr = useT();
+  const { confirm: ask } = useConfirm();
   const [rejecting, setRejecting] = useState(false);
   const [reasonId, setReasonId] = useState("");
   const [text, setText] = useState("");
@@ -434,6 +442,7 @@ function DocumentRow({ doc, canReview, reasons, onReview }: { doc: ReviewDocumen
   async function act(body: { decision: "approve" } | { decision: "reject"; reasonId?: string; reason?: string }) {
     if (saving) return;
     if (body.decision === "reject" && !body.reasonId && !body.reason) return setError(tr("Choose or write a reason. The applicant is shown it."));
+    if (!(await ask({ message: body.decision === "approve" ? tr("Approve this document?") : tr("Reject this document? The applicant is shown the reason."), confirmLabel: body.decision === "approve" ? "Approve" : "Reject", tone: body.decision === "reject" ? "danger" : "primary" }))) return;
     setSaving(true);
     setError(null);
     const result = await onReview(body);

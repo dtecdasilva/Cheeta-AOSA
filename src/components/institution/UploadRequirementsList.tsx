@@ -6,6 +6,7 @@ import { formatFileSize, formatFileTypes, type UploadRequirement } from "@/lib/i
 import { Pill, Row, RowAction } from "@/components/ui";
 import { InstitutionListShell } from "./InstitutionListShell";
 import { useT } from "@/lib/i18n/client";
+import { useConfirm } from "@/components/ConfirmProvider";
 
 /**
  * The documents this institution asks applicants to upload, from
@@ -18,12 +19,13 @@ import { useT } from "@/lib/i18n/client";
  */
 export default function UploadRequirementsList() {
   const tr = useT();
+  const { confirm } = useConfirm();
   const { user } = useAuth();
   const canEdit = user?.role === "INSTITUTION_ADMIN";
   const { items, error, setStatus, remove } = useInstitutionList<UploadRequirement>("upload-requirements");
 
-  function confirmRemove(r: UploadRequirement) {
-    if (window.confirm(tr("Delete the requirement \"{name}\"? This can't be undone.", { name: r.name }))) void remove(r.id);
+  async function confirmRemove(r: UploadRequirement) {
+    if (await confirm({ message: tr("Delete the requirement \"{name}\"? This can't be undone.", { name: r.name }), confirmLabel: "Delete", tone: "danger" })) void remove(r.id);
   }
 
   return (

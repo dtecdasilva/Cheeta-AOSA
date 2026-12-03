@@ -15,6 +15,7 @@ import {
   type PaymentMethodType,
 } from "@/lib/admin/paymentMethods";
 import { useT } from "@/lib/i18n/client";
+import { useConfirm } from "@/components/ConfirmProvider";
 
 const typeOptions = (Object.keys(METHOD_TYPE_LABELS) as PaymentMethodType[]).map((t) => ({ value: t, label: METHOD_TYPE_LABELS[t] }));
 const verificationOptions = (Object.keys(VERIFICATION_META) as MethodVerification[]).map((v) => ({ value: v, label: VERIFICATION_META[v].label }));
@@ -29,18 +30,19 @@ const verificationOptions = (Object.keys(VERIFICATION_META) as MethodVerificatio
  */
 export function PaymentMethodManager() {
   const tr = useT();
+  const { confirm, askReason } = useConfirm();
   const institutions = institutionStore.useItems();
   const institutionName = (id: string) => institutions.find((i) => i.id === id)?.name ?? tr("Unknown institution");
   const institutionOptions = [...institutions].sort((a, b) => a.name.localeCompare(b.name)).map((i) => ({ value: i.id, label: i.name }));
 
-  function setVerification(m: AdminPaymentMethod, verification: MethodVerification, notify: (s: string) => void) {
+  async function setVerification(m: AdminPaymentMethod, verification: MethodVerification, notify: (s: string) => void) {
     let verificationNote = "";
     if (verification === "REJECTED") {
       // The institution is shown this, so it knows what to correct.
-      const reason = window.prompt(tr("Why is \"{label}\" rejected? {value} will see this.", { label: m.label, value: institutionName(m.institutionId) }));
+      const reason = await askReason({ message: tr("Why is \"{label}\" rejected? {value} will see this.", { label: m.label, value: institutionName(m.institutionId) }), confirmLabel: "Reject", tone: "danger" });
       if (reason === null) return;
       verificationNote = reason.trim();
-    }
+    } else if (!(await confirm({ message: tr("Mark \"{label}\" at {value} as {state}?", { label: m.label, value: institutionName(m.institutionId), state: VERIFICATION_META[verification].label.toLowerCase() }) }))) return;
     paymentMethodStore.update(m.id, { verification, verificationNote });
     notify(tr("{label} at {value} marked {toLowerCase}.", { label: tr(m.label), value: institutionName(m.institutionId), toLowerCase: VERIFICATION_META[verification].label.toLowerCase() }));
   }

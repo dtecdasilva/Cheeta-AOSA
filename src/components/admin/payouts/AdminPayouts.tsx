@@ -1,12 +1,14 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
-import { StatStrip, ToneBadge } from "@/components/admin/ui";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { DateRangeFilter, FilterBar, FilterLabel, FilterSelect, Pager, ResultCount, SearchField, StatStrip, ToneBadge, usePaged } from "@/components/admin/ui";
+import { EMPTY_RANGE, inRange, type DateRange } from "@/lib/admin/filters";
 import { Card, EmptyState, PageHeading, TableFrame, Td, Th } from "@/components/ui";
 import { Field, FormError, PrimaryButton, SecondaryButton, SelectInput, TextArea, TextInput } from "@/components/Form";
 import { money, type PayoutRow, type Statement } from "@/components/payouts/PayoutStatement";
 import { useT } from "@/lib/i18n/client";
+import { useConfirm } from "@/components/ConfirmProvider";
 
 interface Overview {
   currency: string;
@@ -25,10 +27,47 @@ const today = () => new Date().toISOString().slice(0, 10);
  */
 export function AdminPayouts() {
   const tr = useT();
+  const { askReason } = useConfirm();
   const [data, setData] = useState<Overview | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [paying, setPaying] = useState<Statement["balance"] | null>(null);
   const [notice, setNotice] = useState("");
+  // Filters for the institutions table and, separately, for the payouts table.
+  const [iq, setIq] = useState("");
+  const [owing, setOwing] = useState("");
+  const [isort, setIsort] = useState("owed");
+  const [pq, setPq] = useState("");
+  const [pstatus, setPstatus] = useState("");
+  const [prange, setPrange] = useState<DateRange>(EMPTY_RANGE);
+
+  const shownInstitutions = useMemo(() => {
+    const q = iq.trim().toLowerCase();
+    const list = (data?.institutions ?? []).filter((b) => {
+      if (q && !b.institutionName.toLowerCase().includes(q)) return false;
+      if (owing === "owed") return b.owed > 0;
+      if (owing === "settled") return b.owed <= 0 && b.earned > 0;
+      if (owing === "never") return !b.lastPaidOn;
+      return true;
+    });
+    const by: Record<string, (a: (typeof list)[number], b: (typeof list)[number]) => number> = {
+      owed: (a, b) => b.owed - a.owed || a.institutionName.localeCompare(b.institutionName),
+      name: (a, b) => a.institutionName.localeCompare(b.institutionName),
+      earned: (a, b) => b.earned - a.earned,
+      last: (a, b) => (b.lastPaidOn ?? "").localeCompare(a.lastPaidOn ?? ""),
+    };
+    return [...list].sort(by[isort] ?? by.owed);
+  }, [data, iq, owing, isort]);
+  const shownPayouts = useMemo(() => {
+    const q = pq.trim().toLowerCase();
+    return (data?.recent ?? []).filter((p) => {
+      if (q && !`${p.institutionName} ${p.reference} ${p.recordedBy ?? ""}`.toLowerCase().includes(q)) return false;
+      if (pstatus === "paid" && p.cancelled) return false;
+      if (pstatus === "cancelled" && !p.cancelled) return false;
+      return inRange(p.paidOn, prange);
+    });
+  }, [data, pq, pstatus, prange]);
+  const instPaged = usePaged(shownInstitutions, 25);
+  const payPaged = usePaged(shownPayouts, 25);
 
   const [version, setVersion] = useState(0);
   const load = useCallback(() => setVersion((v) => v + 1), []);
@@ -49,7 +88,7 @@ export function AdminPayouts() {
   }, [version]);
 
   async function cancel(p: PayoutRow) {
-    const reason = window.prompt(tr("Why is the payout of {amount} to {institution} cancelled? It stays on record and the amount goes back on what is owed.", { amount: money(p.amount), institution: p.institutionName }));
+    const reason = await askReason({ message: tr("Why is the payout of {amount} to {institution} cancelled? It stays on record and the amount goes back on what is owed.", { amount: money(p.amount), institution: p.institutionName }), confirmLabel: "Cancel payout", tone: "danger" });
     if (!reason?.trim()) return;
     const res = await fetch(`/api/admin/payouts/${encodeURIComponent(p.id)}/cancel`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ reason: reason.trim() }) });
     const body = await res.json().catch(() => ({}));
@@ -100,6 +139,24 @@ export function AdminPayouts() {
           {data.institutions.length === 0 ? (
             <EmptyState message={tr("No institutions yet.")} />
           ) : (
+            <>
+            <FilterBar
+              active={!!(iq || owing || isort !== "owed")}
+              onClear={() => (setIq(""), setOwing(""), setIsort("owed"))}
+            >
+              <SearchField value={iq} onChange={setIq} placeholder="Search by institution name" />
+              <FilterSelect label="Balance" value={owing} onChange={setOwing} allLabel="All institutions" options={[{ value: "owed", label: "Owed now" }, { value: "settled", label: "Fully paid" }, { value: "never", label: "Never paid out" }]} />
+              <FilterLabel label={tr("Sort by")}>
+                <SelectInput value={isort} onChange={(e) => setIsort(e.target.value)}>
+                  <option value="owed">{tr("Most owed first")}</option>
+                  <option value="name">{tr("Name (A–Z)")}</option>
+                  <option value="earned">{tr("Most earned first")}</option>
+                  <option value="last">{tr("Latest payout first")}</option>
+                </SelectInput>
+              </FilterLabel>
+            </FilterBar>
+            <ResultCount shown={shownInstitutions.length} total={data.institutions.length} noun={tr("institutions")} />
+            {shownInstitutions.length === 0 ? <EmptyState message={tr("No institution matches these filters.")} /> : (
             <TableFrame>
               <thead>
                 <tr>
@@ -113,7 +170,7 @@ export function AdminPayouts() {
                 </tr>
               </thead>
               <tbody>
-                {data.institutions.map((b) => (
+                {instPaged.slice.map((b) => (
                   <tr key={b.institutionId} className="border-t border-[var(--color-line)]">
                     <Td className="font-medium text-[var(--color-ink)]">{b.institutionName}</Td>
                     <Td className="whitespace-nowrap text-right tabular-nums">{money(b.applicationFees)}</Td>
@@ -139,6 +196,9 @@ export function AdminPayouts() {
                 ))}
               </tbody>
             </TableFrame>
+            )}
+            <Pager page={instPaged.page} pages={instPaged.pages} setPage={instPaged.setPage} pageSize={instPaged.pageSize} setPageSize={instPaged.setPageSize} total={instPaged.total} from={instPaged.from} to={instPaged.to} />
+            </>
           )}
 
           <section className="space-y-3">
@@ -146,6 +206,17 @@ export function AdminPayouts() {
             {data.recent.length === 0 ? (
               <EmptyState message={tr("No payouts recorded yet.")} />
             ) : (
+              <>
+              <FilterBar
+                active={!!(pq || pstatus || prange.from || prange.to)}
+                onClear={() => (setPq(""), setPstatus(""), setPrange(EMPTY_RANGE))}
+              >
+                <SearchField value={pq} onChange={setPq} placeholder="Institution, reference or who recorded it" />
+                <FilterSelect label="Status" value={pstatus} onChange={setPstatus} options={[{ value: "paid", label: "Paid" }, { value: "cancelled", label: "Cancelled" }]} />
+                <DateRangeFilter value={prange} onChange={setPrange} label="Paid on" />
+              </FilterBar>
+              <ResultCount shown={shownPayouts.length} total={data.recent.length} noun={tr("payouts")} />
+              {shownPayouts.length === 0 ? <EmptyState message={tr("No payout matches these filters.")} /> : (
               <TableFrame>
                 <thead>
                   <tr>
@@ -159,7 +230,7 @@ export function AdminPayouts() {
                   </tr>
                 </thead>
                 <tbody>
-                  {data.recent.map((p) => (
+                  {payPaged.slice.map((p) => (
                     <tr key={p.id} className="border-t border-[var(--color-line)]">
                       <Td>{p.paidOn}</Td>
                       <Td>{p.institutionName}</Td>
@@ -178,6 +249,9 @@ export function AdminPayouts() {
                   ))}
                 </tbody>
               </TableFrame>
+              )}
+              <Pager page={payPaged.page} pages={payPaged.pages} setPage={payPaged.setPage} pageSize={payPaged.pageSize} setPageSize={payPaged.setPageSize} total={payPaged.total} from={payPaged.from} to={payPaged.to} />
+              </>
             )}
           </section>
         </>
@@ -189,6 +263,7 @@ export function AdminPayouts() {
 /** The form for one payout to one institution, with its verified payout accounts to choose from. */
 function RecordPayout({ balance, onClose, onDone }: { balance: Statement["balance"]; onClose: () => void; onDone: (notice: string) => void }) {
   const tr = useT();
+  const { confirm: ask } = useConfirm();
   const [accounts, setAccounts] = useState<Statement["payoutAccounts"] | null>(null);
   const [unpaid, setUnpaid] = useState<Statement["earned"]>([]);
   const [paidAlready, setPaidAlready] = useState<{ e: Statement["earned"][number]; reference: string }[]>([]);
@@ -232,6 +307,7 @@ function RecordPayout({ balance, onClose, onDone }: { balance: Statement["balanc
     });
 
   async function save() {
+    if (!(await ask({ message: tr("Record this payout to {institution}? It is shown to the institution and counted as paid.", { institution: balance.institutionName }), confirmLabel: "Record payout" }))) return;
     setSaving(true);
     setFormError(null);
     if (byPayments && picked.size === 0) {

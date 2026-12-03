@@ -5,6 +5,7 @@ import { SectionHeading, TableFrame, Td, Th } from "@/components/ui";
 import { ActiveBadge } from "@/components/admin/ui";
 import { formatCurrency } from "@/lib/utils";
 import { useT } from "@/lib/i18n/client";
+import { useConfirm } from "@/components/ConfirmProvider";
 
 interface Row {
   id: string;
@@ -21,6 +22,7 @@ interface Row {
  */
 export function InstitutionWebFees({ platformFee }: { platformFee: number }) {
   const tr = useT();
+  const { confirm: ask } = useConfirm();
   const [rows, setRows] = useState<Row[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
@@ -43,6 +45,7 @@ export function InstitutionWebFees({ platformFee }: { platformFee: number }) {
   }, []);
 
   async function save(id: string, webFee: number | null) {
+    if (!(await ask({ message: webFee === null ? tr("Clear this institution's own web fee so the platform default applies?") : tr("Save this web fee?"), confirmLabel: "Save" }))) return;
     setBusy(true);
     setError(null);
     try {

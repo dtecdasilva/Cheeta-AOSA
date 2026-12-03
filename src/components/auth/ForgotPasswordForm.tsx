@@ -57,7 +57,7 @@ export function ForgotPasswordForm() {
   }
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-5" noValidate>
+    <form data-no-confirm onSubmit={handleSubmit} className="space-y-5" noValidate>
       <Field label={tr("Email address")} htmlFor="email" required hint={tr("We'll send a reset link if an account exists for this address.")}>
         <TextInput
           id="email"

@@ -10,6 +10,7 @@ import { InstitutionCard } from "./InstitutionCard";
 import { InstitutionDetail } from "./InstitutionDetail";
 import { StudyProgramSelector } from "./StudyProgramSelector";
 import { useT } from "@/lib/i18n/client";
+import { useConfirm } from "@/components/ConfirmProvider";
 
 /**
  * Add Institution: browse the institutions accepting applications, add
@@ -26,6 +27,7 @@ import { useT } from "@/lib/i18n/client";
  */
 export function InstitutionDiscovery({ institution: initialId, view: initialView }: { institution?: string; view?: string }) {
   const tr = useT();
+  const { confirm } = useConfirm();
   const [listings, setListings] = useState<InstitutionListing[] | null>(null);
   const [listError, setListError] = useState<string | null>(null);
   const mine = useMyApplications();
@@ -113,7 +115,7 @@ export function InstitutionDiscovery({ institution: initialId, view: initialView
 
   async function remove(application: MyApplication) {
     if (busyId) return;
-    if (!window.confirm(tr("Remove {name} from your application? Its program choices and uploaded documents will be removed too.", { name: tr(application.institution.name) }))) return;
+    if (!(await confirm({ message: tr("Remove {name} from your application? Its program choices and uploaded documents will be removed too.", { name: tr(application.institution.name) }), confirmLabel: "Remove", tone: "danger" }))) return;
     setProblem(null);
     setNotice(null);
     setBusyId(application.institution.id);

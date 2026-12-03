@@ -117,6 +117,8 @@ export interface ReviewApplication {
     account: { label: string; provider: string; accountNumber: string } | null;
     approvedAt: string | null;
     /** The institution's own confirmation that it received the payment from Cheeta: "Verified by <institution>". */
+    /** Cheeta has recorded paying this fee to the institution. */
+    sent?: boolean;
     verification: { status: PaymentCheck; note: string; by: string | null; institution: string; at: string | null };
   };
   choices?: { id: string; rank: number; programName: string; faculty: string; department: string; qualification: string }[];

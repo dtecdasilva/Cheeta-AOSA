@@ -67,7 +67,7 @@ export function LoginForm() {
   }
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-5" noValidate>
+    <form data-no-confirm onSubmit={handleSubmit} className="space-y-5" noValidate>
       <Field label={tr("Email address")} htmlFor="email" required>
         <TextInput
           id="email"
