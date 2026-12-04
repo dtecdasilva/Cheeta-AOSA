@@ -753,11 +753,11 @@ async function firstChoicePrograms(db: Executor, applicationInstitutionIds: stri
   return new Map(rows.map((r) => [r.applicationInstitutionId, r.name]));
 }
 
-/** ?state=AWAITING|PAID, ?confirmation=PENDING|VERIFIED|NOT_RECEIVED (paid ones), ?q= (paid: name, application or bank code; awaiting: first names only). */
+/** ?state=AWAITING|PAID, ?payout=SENT|WAITING (paid ones: has Cheeta paid it out yet), ?confirmation=PENDING|VERIFIED|NOT_RECEIVED (paid ones), ?q= (paid: name, application or bank code; awaiting: first names only). */
 export async function listFeesForInstitution(user: PublicUser, req: NextRequest) {
   const institutionId = institutionOf(user);
   await assertPermission(getDb(), user, "PAYMENTS_UPLOADS");
-  const query = parseQuery(req, pagination.extend({ state: z.enum(["AWAITING", "PAID"]).optional(), confirmation: z.enum(["PENDING", "VERIFIED", "NOT_RECEIVED"]).optional(), q: z.string().trim().max(100).optional() }));
+  const query = parseQuery(req, pagination.extend({ state: z.enum(["AWAITING", "PAID"]).optional(), confirmation: z.enum(["PENDING", "VERIFIED", "NOT_RECEIVED"]).optional(), payout: z.enum(["SENT", "WAITING"]).optional(), q: z.string().trim().max(100).optional() }));
   const db = getDb();
   const { approved, scope } = feeRows(db, institutionId);
 
@@ -765,6 +765,10 @@ export async function listFeesForInstitution(user: PublicUser, req: NextRequest)
   if (query.state) conditions.push(query.state === "PAID" ? isNotNull(approved.bankCode) : isNull(approved.bankCode));
   // Only a paid application has a confirmation to be in one state or another.
   if (query.confirmation) conditions.push(and(isNotNull(approved.bankCode), eq(applicationInstitutions.paymentVerification, query.confirmation)));
+  if (query.payout) {
+    const listed = sql`exists (select 1 from ${institutionPayoutItems} where ${institutionPayoutItems.kind} = 'FEE' and ${institutionPayoutItems.active} = true and ${institutionPayoutItems.paymentId} = ${approved.paymentId})`;
+    conditions.push(and(isNotNull(approved.bankCode), query.payout === "SENT" ? listed : sql`not ${listed}`));
+  }
   if (query.q) {
     const like = `%${query.q.replace(/[%_\\]/g, "\\$&")}%`;
     conditions.push(or(and(isNotNull(approved.bankCode), or(ilike(users.fullName, like), ilike(applicationInstitutions.reference, like), ilike(approved.bankCode, like))), and(isNull(approved.bankCode), ilike(firstNames, like), sql`${users.fullName} <> split_part(${users.email}, '@', 1)`)));

@@ -1,6 +1,8 @@
 "use client";
 
-import { StatStrip, ToneBadge } from "@/components/admin/ui";
+import { useMemo, useState } from "react";
+import { DateRangeFilter, FilterBar, FilterSelect, Pager, ResultCount, SearchField, StatStrip, ToneBadge, usePaged } from "@/components/admin/ui";
+import { EMPTY_RANGE, inRange, type DateRange } from "@/lib/admin/filters";
 import { EmptyState, TableFrame, Td, Th } from "@/components/ui";
 import { formatAmount } from "@/lib/currency/data";
 import { useT } from "@/lib/i18n/client";
@@ -42,6 +44,35 @@ const day = (iso: string | null) => (iso ? iso.slice(0, 10) : "—");
 export function PayoutStatement({ s, onCancel, onAllocate }: { s: Statement; onCancel?: (p: PayoutRow) => void; onAllocate?: (p: PayoutRow) => void }) {
   const tr = useT();
   const b = s.balance;
+  // Filters for the payouts table and, separately, for the payments that count towards the balance.
+  const [pq, setPq] = useState("");
+  const [pstatus, setPstatus] = useState("");
+  const [prange, setPrange] = useState<DateRange>(EMPTY_RANGE);
+  const [eq, setEq] = useState("");
+  const [ekind, setEkind] = useState("");
+  const [epaid, setEpaid] = useState("");
+  const [erange, setErange] = useState<DateRange>(EMPTY_RANGE);
+  const payouts = useMemo(() => {
+    const q = pq.trim().toLowerCase();
+    return s.payouts.filter((p) => {
+      if (q && !`${p.reference} ${p.note} ${p.recordedBy ?? ""} ${p.payoutAccount?.label ?? ""} ${p.payoutAccount?.accountNumber ?? ""}`.toLowerCase().includes(q)) return false;
+      if (pstatus === "paid" && p.cancelled) return false;
+      if (pstatus === "cancelled" && !p.cancelled) return false;
+      return inRange(p.paidOn, prange);
+    });
+  }, [s.payouts, pq, pstatus, prange]);
+  const earned = useMemo(() => {
+    const q = eq.trim().toLowerCase();
+    return s.earned.filter((e) => {
+      if (q && !`${e.student} ${e.reference} ${e.bankCode}`.toLowerCase().includes(q)) return false;
+      if (ekind && e.itemKind !== ekind) return false;
+      if (epaid === "paid" && !e.payoutId) return false;
+      if (epaid === "unpaid" && e.payoutId) return false;
+      return inRange(e.at ?? "", erange);
+    });
+  }, [s.earned, eq, ekind, epaid, erange]);
+  const payoutPaged = usePaged(payouts, 15);
+  const earnedPaged = usePaged(earned, 25);
   return (
     <div className="space-y-6">
       <StatStrip
@@ -61,6 +92,14 @@ export function PayoutStatement({ s, onCancel, onAllocate }: { s: Statement; onC
         {s.payouts.length === 0 ? (
           <EmptyState message={tr("No payouts yet.")} />
         ) : (
+          <>
+          <FilterBar active={!!(pq || pstatus || prange.from || prange.to)} onClear={() => (setPq(""), setPstatus(""), setPrange(EMPTY_RANGE))}>
+            <SearchField value={pq} onChange={setPq} placeholder="Reference, account or note" />
+            <FilterSelect label="Status" value={pstatus} onChange={setPstatus} options={[{ value: "paid", label: "Paid" }, { value: "cancelled", label: "Cancelled" }]} />
+            <DateRangeFilter value={prange} onChange={setPrange} label="Paid on" />
+          </FilterBar>
+          <ResultCount shown={payouts.length} total={s.payouts.length} noun={tr("payouts")} />
+          {payouts.length === 0 ? <EmptyState message={tr("No payout matches these filters.")} /> : (
           <TableFrame>
             <thead>
               <tr>
@@ -73,7 +112,7 @@ export function PayoutStatement({ s, onCancel, onAllocate }: { s: Statement; onC
               </tr>
             </thead>
             <tbody>
-              {s.payouts.map((p) => (
+              {payoutPaged.slice.map((p) => (
                 <tr key={p.id} className="border-t border-[var(--color-line)] align-top">
                   <Td>{p.paidOn}</Td>
                   <Td className={`whitespace-nowrap tabular-nums ${p.cancelled ? "text-[var(--color-ink-faint)] line-through" : ""}`}>{money(p.amount)}</Td>
@@ -126,6 +165,9 @@ export function PayoutStatement({ s, onCancel, onAllocate }: { s: Statement; onC
               ))}
             </tbody>
           </TableFrame>
+          )}
+          <Pager page={payoutPaged.page} pages={payoutPaged.pages} setPage={payoutPaged.setPage} pageSize={payoutPaged.pageSize} setPageSize={payoutPaged.setPageSize} total={payoutPaged.total} from={payoutPaged.from} to={payoutPaged.to} />
+          </>
         )}
       </section>
 
@@ -137,6 +179,15 @@ export function PayoutStatement({ s, onCancel, onAllocate }: { s: Statement; onC
         {s.earned.length === 0 ? (
           <EmptyState message={tr("No approved payments yet.")} />
         ) : (
+          <>
+          <FilterBar active={!!(eq || ekind || epaid || erange.from || erange.to)} onClear={() => (setEq(""), setEkind(""), setEpaid(""), setErange(EMPTY_RANGE))}>
+            <SearchField value={eq} onChange={setEq} placeholder="Student, application or bank code" />
+            <FilterSelect label="Kind" value={ekind} onChange={setEkind} options={[{ value: "FEE", label: "Application fee" }, { value: "TUITION", label: "Tuition" }]} />
+            <FilterSelect label="Payout" value={epaid} onChange={setEpaid} options={[{ value: "paid", label: "Listed in a payout" }, { value: "unpaid", label: "Not listed in a payout" }]} />
+            <DateRangeFilter value={erange} onChange={setErange} label="Approved" />
+          </FilterBar>
+          <ResultCount shown={earned.length} total={s.earned.length} noun={tr("payments")} />
+          {earned.length === 0 ? <EmptyState message={tr("No payment matches these filters.")} /> : (
           <TableFrame>
             <thead>
               <tr>
@@ -150,7 +201,7 @@ export function PayoutStatement({ s, onCancel, onAllocate }: { s: Statement; onC
               </tr>
             </thead>
             <tbody>
-              {s.earned.map((e) => (
+              {earnedPaged.slice.map((e) => (
                 <tr key={e.id} className="border-t border-[var(--color-line)]">
                   <Td>{day(e.at)}</Td>
                   <Td>{tr(e.kind)}</Td>
@@ -163,6 +214,9 @@ export function PayoutStatement({ s, onCancel, onAllocate }: { s: Statement; onC
               ))}
             </tbody>
           </TableFrame>
+          )}
+          <Pager page={earnedPaged.page} pages={earnedPaged.pages} setPage={earnedPaged.setPage} pageSize={earnedPaged.pageSize} setPageSize={earnedPaged.setPageSize} total={earnedPaged.total} from={earnedPaged.from} to={earnedPaged.to} />
+          </>
         )}
       </section>
     </div>

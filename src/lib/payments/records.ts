@@ -196,7 +196,7 @@ export interface InstitutionFeeSummary {
   currency: string;
 }
 
-export function useInstitutionFees(filters: { state: string; confirmation?: string; q: string }, page: number, pageSize = 25) {
+export function useInstitutionFees(filters: { state: string; confirmation?: string; payout?: string; q: string }, page: number, pageSize = 25) {
   const [fees, setFees] = useState<InstitutionFee[] | null>(null);
   // Bumped to fetch the same page again, after a payment has been confirmed.
   const [refresh, setRefresh] = useState(0);
@@ -208,6 +208,7 @@ export function useInstitutionFees(filters: { state: string; confirmation?: stri
   const query = new URLSearchParams({ page: String(page), pageSize: String(pageSize) });
   if (filters.state) query.set("state", filters.state);
   if (filters.confirmation) query.set("confirmation", filters.confirmation);
+  if (filters.payout) query.set("payout", filters.payout);
   if (filters.q) query.set("q", filters.q);
   const url = `/api/institution/fee-payments?${query}`;
 

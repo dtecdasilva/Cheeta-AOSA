@@ -3947,4 +3947,13 @@ export const FR: Record<string, string> = {
  "Save this web fee?": "Enregistrer ces frais web ?",
  "Record this payout to {institution}? It is shown to the institution and counted as paid.": "Enregistrer ce versement à {institution} ? Il sera visible par l'établissement et compté comme payé.",
  "Tie this payout to the ticked payments? They stop showing as unpaid.": "Associer ce versement aux paiements cochés ? Ils cessent d'apparaître comme impayés.",
+ "Cheeta payout": "Versement Cheeta",
+ "Sent by Cheeta": "Envoyé par Cheeta",
+ "Waiting for Cheeta": "En attente de Cheeta",
+ "Reference, account or note": "Référence, compte ou note",
+ "Student, application or bank code": "Étudiant, candidature ou code bancaire",
+ "Payout": "Versement",
+ "Listed in a payout": "Inclus dans un versement",
+ "payments": "paiements",
+ "No payment matches these filters.": "Aucun paiement ne correspond à ces filtres.",
 };

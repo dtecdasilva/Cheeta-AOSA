@@ -37,8 +37,9 @@ export function InstitutionApplicationFees() {
   const [q, setQ] = useState("");
   const [state, setState] = useState("");
   const [confirmation, setConfirmation] = useState("");
+  const [payout, setPayout] = useState("");
   const [page, setPage] = useState(1);
-  const { fees, summary, total, pages, error, reload } = useInstitutionFees({ state, confirmation, q }, page);
+  const { fees, summary, total, pages, error, reload } = useInstitutionFees({ state, confirmation, payout, q }, page);
   const { user } = useAuth();
   const institutionName = user?.institutionName ?? tr("your institution");
   const [working, setWorking] = useState<string | null>(null);
@@ -83,11 +84,12 @@ export function InstitutionApplicationFees() {
       </div>
       <div className="mt-6">
         <FilterBar
-          active={!!(search || state || confirmation)}
+          active={!!(search || state || confirmation || payout)}
           onClear={() => {
             setSearch("");
             setState("");
             setConfirmation("");
+            setPayout("");
             setPage(1);
           }}
         >
@@ -99,6 +101,15 @@ export function InstitutionApplicationFees() {
             options={[
               { value: "AWAITING", label: tr("Not paid") },
               { value: "PAID", label: tr("Paid") },
+            ]}
+          />
+          <FilterSelect
+            label={tr("Cheeta payout")}
+            value={payout}
+            onChange={(v) => (setPayout(v), setPage(1))}
+            options={[
+              { value: "SENT", label: tr("Sent by Cheeta") },
+              { value: "WAITING", label: tr("Waiting for Cheeta") },
             ]}
           />
           <FilterSelect
