@@ -1,0 +1,1 @@
+ALTER TABLE "programs" ADD COLUMN "entry_requirements" text DEFAULT '' NOT NULL;

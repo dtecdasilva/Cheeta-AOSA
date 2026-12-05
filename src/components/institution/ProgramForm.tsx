@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Field, FormError, PrimaryButton, SecondaryButton, SelectInput, TextInput } from "@/components/Form";
+import { Field, FormError, PrimaryButton, SecondaryButton, SelectInput, TextArea, TextInput } from "@/components/Form";
+import { ENTRY_REQUIREMENTS_MAX_WORDS, entryRequirementsProblem, wordCount } from "@/lib/institution/profile";
 import { useOptions } from "@/lib/institution/api";
 import { LANGUAGE_LABELS, STUDY_MODE_LABELS, type Department, type Faculty, type Program, type StudyMode, type TeachingLanguage } from "@/lib/institution/types";
 import { useRecordForm } from "./useRecordForm";
@@ -36,6 +37,7 @@ export default function ProgramForm({ initial, duplicateOf }: { initial?: Progra
       studyMode: (source?.studyMode ?? "FULL_TIME") as StudyMode,
       language: (source?.language ?? "EN") as TeachingLanguage,
       availableSpaces: String(source?.availableSpaces ?? 0),
+      entryRequirements: source?.entryRequirements ?? "",
     },
     initial?.id
   );
@@ -136,11 +138,22 @@ export default function ProgramForm({ initial, duplicateOf }: { initial?: Progra
         <TextInput type="number" min={0} step={1} value={form.availableSpaces} onChange={(e) => set("availableSpaces", e.target.value)} />
       </Field>
 
+      <Field label={tr("Entry requirements")} error={errors.entryRequirements} hint={tr("What an applicant needs to be admitted: results, subjects, grades, documents. Students read this before they apply. Up to {max} words.", { max: ENTRY_REQUIREMENTS_MAX_WORDS })}>
+        <TextArea rows={6} value={form.entryRequirements} onChange={(e) => set("entryRequirements", e.target.value)} />
+        <p className={`mt-1 text-xs ${wordCount(form.entryRequirements) > ENTRY_REQUIREMENTS_MAX_WORDS ? "font-medium text-[var(--color-danger)]" : "text-[var(--color-ink-faint)]"}`} aria-live="polite">
+          {tr("{words} of {max} words", { words: wordCount(form.entryRequirements), max: ENTRY_REQUIREMENTS_MAX_WORDS })}
+        </p>
+      </Field>
+
       {formError && <FormError>{tr(formError)}</FormError>}
       <div className="flex items-center gap-2">
         <PrimaryButton
           disabled={saving}
           onClick={() => {
+            if (entryRequirementsProblem(form.entryRequirements)) {
+              setErrors({ entryRequirements: tr("Keep the entry requirements to {max} words or fewer (it is {words}).", { max: ENTRY_REQUIREMENTS_MAX_WORDS, words: wordCount(form.entryRequirements) }) });
+              return;
+            }
             // The copy is a new program, so it can't keep the original's code. (The server checks every other clash.)
             if (duplicateOf && form.code.trim().toUpperCase() === duplicateOf.code.toUpperCase()) {
               setErrors({ code: tr("Give the new program its own code; {code} already belongs to {name}.", { code: duplicateOf.code, name: tr(duplicateOf.name) }) });
@@ -148,7 +161,7 @@ export default function ProgramForm({ initial, duplicateOf }: { initial?: Progra
             }
             void save(
               { code: "Enter a program code.", name: tr("Enter the program's name."), facultyId: "Choose a faculty.", departmentId: "Choose a department.", qualificationId: "Choose the qualification it leads to.", durationYears: "Enter the duration.", availableSpaces: "Enter the number of spaces, or 0." },
-              { ...form, durationYears: Number(form.durationYears), availableSpaces: Number(form.availableSpaces) }
+              { ...form, durationYears: Number(form.durationYears), availableSpaces: Number(form.availableSpaces), entryRequirements: form.entryRequirements.trim() }
             );
           }}
         >

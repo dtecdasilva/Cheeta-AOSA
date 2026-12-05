@@ -7,7 +7,7 @@ import { formatFileSize, normaliseFileType } from "@/lib/institution/uploadRequi
 import type { ApplicationStatus } from "@/lib/types";
 import { env } from "@/server/config/env";
 import { getDb, type Executor } from "@/server/db/client";
-import { admissions, applicantProfiles, applicationDocuments, applicationInstitutions, applications, disabilityMedia, feePayments, files, institutions } from "@/server/db/schema";
+import { admissions, applicantProfiles, applicationDocuments, applicationInstitutions, applications, disabilityMedia, feePayments, files, institutionPayouts, institutions } from "@/server/db/schema";
 import { newId } from "@/server/db/ids";
 import { audit } from "@/server/audit/audit";
 import { hasPermission } from "@/server/auth/access";
@@ -31,7 +31,7 @@ import { getStorage, storageFor } from "./driver";
  * ends the moment the reason for it does.
  */
 
-export type FilePurpose = "application-document" | "payment-receipt" | "medical-certificate" | "admission-letter" | "disability-media" | "applicant-photo" | "institution-logo" | "other";
+export type FilePurpose = "application-document" | "payment-receipt" | "medical-certificate" | "admission-letter" | "disability-media" | "applicant-photo" | "institution-logo" | "payout-proof" | "other";
 
 const PURPOSES: Record<FilePurpose, { types: string[]; maxMb?: number }> = {
   "application-document": { types: ["pdf", "jpg", "jpeg", "png"] },
@@ -44,6 +44,8 @@ const PURPOSES: Record<FilePurpose, { types: string[]; maxMb?: number }> = {
   "applicant-photo": { types: ["jpg", "jpeg", "png"], maxMb: 2 },
   // An institution's logo, shown to applicants beside its name.
   "institution-logo": { types: ["jpg", "jpeg", "png"], maxMb: 1 },
+  // The receipt or transfer slip Cheeta attaches when it records a payout to an institution.
+  "payout-proof": { types: ["pdf", "jpg", "jpeg", "png"], maxMb: 5 },
   other: { types: ["pdf", "jpg", "jpeg", "png"] },
 };
 
@@ -212,6 +214,15 @@ export async function fileAccess(db: Executor, user: PublicUser, file: StoredFil
       .limit(1);
     if (!approved) return null;
     // Opening an applicant's documents is part of "Student Payments & Uploads".
+    return (await hasPermission(db, user, "PAYMENTS_UPLOADS")) ? "institution" : null;
+  }
+
+  if (file.purpose === "payout-proof") {
+    // Cheeta's proof of a payout opens for staff of the institution that was paid, who hold "Student Payments &
+    // Uploads" (the permission that opens the Payouts screen). One not attached to a payout opens only for its uploader.
+    const [pay] = await db.select({ institutionId: institutionPayouts.institutionId }).from(institutionPayouts).where(eq(institutionPayouts.proofFileId, file.id)).limit(1);
+    if (!pay) return file.ownerUserId === user.id ? "owner" : null;
+    if (!isInstitutionStaff(user) || pay.institutionId !== user.institutionId) return null;
     return (await hasPermission(db, user, "PAYMENTS_UPLOADS")) ? "institution" : null;
   }
 
@@ -391,6 +402,9 @@ export async function deleteFile(user: PublicUser, id: string) {
   // A receipt is the evidence for a payment record; it stays as long as the payment does.
   const [receipt] = await db.select({ id: feePayments.id }).from(feePayments).where(eq(feePayments.receiptFileId, id)).limit(1);
   if (receipt) throw new ConflictError("This file is the receipt for a recorded payment, so it can't be deleted.");
+  // The proof of a payout is part of the payout's record.
+  const [proof] = await db.select({ id: institutionPayouts.id }).from(institutionPayouts).where(eq(institutionPayouts.proofFileId, id)).limit(1);
+  if (proof) throw new ConflictError("This file is the proof of a recorded payout, so it can't be deleted.");
   const removed = await db.transaction(async (tx) => {
     const marked = await markFilesDeleted(tx, [id]);
     await audit(tx, { action: "delete", entityType: "file", entityId: id, institutionId: file.institutionId });

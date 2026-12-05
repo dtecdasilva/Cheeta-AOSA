@@ -18,6 +18,13 @@ export function wordCount(text: string): number {
   return t ? t.split(/\s+/).length : 0;
 }
 
+/** What a program asks of applicants ("Entry Requirements"): at most 250 words. */
+export const ENTRY_REQUIREMENTS_MAX_WORDS = 250;
+export function entryRequirementsProblem(text: string): string | null {
+  const words = wordCount(text);
+  return words > ENTRY_REQUIREMENTS_MAX_WORDS ? `Keep the entry requirements to ${ENTRY_REQUIREMENTS_MAX_WORDS} words or fewer (it is ${words}).` : null;
+}
+
 /** The message for a description that is too long; null when it is fine. */
 export function descriptionProblem(text: string): string | null {
   const words = wordCount(text);

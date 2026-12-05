@@ -17,6 +17,8 @@ export interface ProgramOffering {
   name: string; // Study Program
   qualification: string;
   availableSpaces: number;
+  /** What applicants need to be admitted; empty when the institution has not said. */
+  entryRequirements?: string;
 }
 
 export interface Department {

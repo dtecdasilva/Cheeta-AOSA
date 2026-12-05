@@ -4,7 +4,7 @@ import { and, asc, eq, isNotNull, isNull, ne, sql } from "drizzle-orm";
 import { BASE_CURRENCY } from "@/lib/admin/reference";
 import { FEE_CATEGORIES, FEE_TYPES } from "@/lib/institution/fees";
 import { CUSTOM_DOCUMENT_TYPE, MAX_GROUP_NAME_CHARS, UPLOAD_FILE_TYPES, cleanGroupName, documentTypeMaxKb, normaliseFileType, supportedFileTypes, validateRequirementLimits, type DocumentTypeOption } from "@/lib/institution/uploadRequirements";
-import { DESCRIPTION_MAX_CHARS, MOTTO_MAX_CHARS, descriptionProblem } from "@/lib/institution/profile";
+import { DESCRIPTION_MAX_CHARS, MOTTO_MAX_CHARS, descriptionProblem, entryRequirementsProblem } from "@/lib/institution/profile";
 import { MAX_ACCREDITATIONS, allAccreditations, codeKey, repeatedCodes, type Accreditation } from "@/lib/institution/accreditations";
 import { windowProblems } from "@/lib/institution/applicationWindow";
 import { PAYMENT_METHOD_DETAIL_FIELDS, PAYMENT_METHOD_TYPES, unusedDetailFields, validatePaymentMethodDetails, type PaymentMethodType } from "@/lib/institution/paymentMethods";
@@ -255,6 +255,9 @@ export const programResource: ResourceDef<z.ZodObject> = {
     studyMode: z.enum(["FULL_TIME", "PART_TIME", "DISTANCE"]),
     language: z.enum(["EN", "FR", "BILINGUAL"]),
     availableSpaces: z.number().int().min(0).max(100_000),
+    entryRequirements: text(DESCRIPTION_MAX_CHARS)
+      .refine((v) => entryRequirementsProblem(v) === null, { error: (issue) => entryRequirementsProblem(String(issue.input ?? "")) ?? "The entry requirements are too long." })
+      .default(""),
   }),
   searchColumns: [programs.name, programs.code],
   filters: { institutionId: programs.institutionId, facultyId: programs.facultyId, departmentId: programs.departmentId, qualificationId: programs.qualificationId },

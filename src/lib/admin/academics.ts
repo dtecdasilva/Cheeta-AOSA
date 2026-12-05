@@ -65,6 +65,7 @@ export interface AdminProgram {
   studyMode: StudyMode;
   language: TeachingLanguage;
   availableSpaces: number;
+  entryRequirements: string;
   status: ParamStatus;
   updatedAt: string;
 }
@@ -161,6 +162,7 @@ export const programStore = createApiCollection<AdminProgram>("programs", () =>
       studyMode: "FULL_TIME" as const,
       language: p.institutionId === "inst-2" ? ("FR" as const) : ("BILINGUAL" as const),
       availableSpaces: p.availableSpaces ?? 0,
+      entryRequirements: "",
       status: toStatus(p.status),
       updatedAt: SEEDED_AT,
     };

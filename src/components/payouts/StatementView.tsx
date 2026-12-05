@@ -121,7 +121,7 @@ export function StatementView({ url, admin = false }: { url: string; admin?: boo
           </div>
         </section>
       )}
-      {!s ? !error && <p className="text-sm text-[var(--color-ink-soft)]">{tr("Loading…")}</p> : <PayoutStatement s={s} onCancel={admin ? (p) => void cancel(p) : undefined} onAllocate={admin ? (p) => { setTying(p); setPicked(new Set()); setTieError(null); } : undefined} />}
+      {!s ? !error && <p className="text-sm text-[var(--color-ink-soft)]">{tr("Loading…")}</p> : <PayoutStatement s={s} onCancel={admin ? (p) => void cancel(p) : undefined} onAllocate={admin ? (p) => { setTying(p); setPicked(new Set()); setTieError(null); } : undefined} onProofChanged={admin ? load : undefined} />}
     </div>
   );
 }

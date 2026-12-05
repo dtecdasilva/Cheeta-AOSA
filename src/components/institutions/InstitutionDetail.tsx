@@ -158,7 +158,15 @@ export function InstitutionDetail({
                       <tbody>
                         {dept.programs.map((program) => (
                           <tr key={program.id} className="border-t border-[var(--color-line)]">
-                            <td className="py-2 pr-4 text-[var(--color-ink)]">{tr(program.name)}</td>
+                            <td className="py-2 pr-4 text-[var(--color-ink)]">
+                              {tr(program.name)}
+                              {program.entryRequirements && (
+                                <details className="mt-1 text-xs text-[var(--color-ink-soft)]">
+                                  <summary className="cursor-pointer underline underline-offset-4">{tr("Entry requirements")}</summary>
+                                  <p className="mt-1 max-w-prose whitespace-pre-line">{program.entryRequirements}</p>
+                                </details>
+                              )}
+                            </td>
                             <td className="py-2 pr-4 text-[var(--color-ink-soft)]">{tr(program.qualification)}</td>
                             <td className="py-2 text-[var(--color-ink-soft)]">
                               {program.availableSpaces > 0 ? (

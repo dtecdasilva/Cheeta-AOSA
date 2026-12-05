@@ -141,6 +141,8 @@ export const programs = pgTable(
     studyMode: text("study_mode", { enum: ["FULL_TIME", "PART_TIME", "DISTANCE"] }).notNull(),
     language: text("language", { enum: ["EN", "FR", "BILINGUAL"] }).notNull(),
     availableSpaces: integer("available_spaces").notNull().default(0),
+    /** What applicants need to have to be admitted (at most 250 words); shown to students before they apply. */
+    entryRequirements: text("entry_requirements").notNull().default(""),
     status: recordStatus(),
     ...timestamps,
   },

@@ -12,6 +12,7 @@ export const GET = handler<{ id: string }>({ auth: "authenticated" }, async ({ p
       code: programs.code,
       name: programs.name,
       availableSpaces: programs.availableSpaces,
+      entryRequirements: programs.entryRequirements,
       durationYears: programs.durationYears,
       studyMode: programs.studyMode,
       language: programs.language,

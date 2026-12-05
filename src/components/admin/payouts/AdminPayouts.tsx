@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { DateRangeFilter, FilterBar, FilterLabel, FilterSelect, Pager, ResultCount, SearchField, StatStrip, ToneBadge, usePaged } from "@/components/admin/ui";
+import { AttachProof, ProofField } from "@/components/payouts/ProofUpload";
 import { EMPTY_RANGE, inRange, type DateRange } from "@/lib/admin/filters";
 import { Card, EmptyState, PageHeading, TableFrame, Td, Th } from "@/components/ui";
 import { Field, FormError, PrimaryButton, SecondaryButton, SelectInput, TextArea, TextInput } from "@/components/Form";
@@ -225,6 +226,7 @@ export function AdminPayouts() {
                     <Th className="text-right">{tr("Amount")}</Th>
                     <Th>{tr("Reference")}</Th>
                     <Th>{tr("Recorded by")}</Th>
+                    <Th>{tr("Proof")}</Th>
                     <Th>{tr("Status")}</Th>
                     <Th />
                   </tr>
@@ -237,6 +239,18 @@ export function AdminPayouts() {
                       <Td className={`whitespace-nowrap text-right tabular-nums ${p.cancelled ? "text-[var(--color-ink-faint)] line-through" : ""}`}>{money(p.amount)}</Td>
                       <Td className="font-mono text-xs">{p.reference}</Td>
                       <Td>{p.recordedBy ?? "—"}</Td>
+                      <Td>
+                        {p.proofUrl ? (
+                          <a href={p.proofUrl} target="_blank" rel="noopener noreferrer" className="text-sm underline underline-offset-4">
+                            {tr("View proof")}
+                          </a>
+                        ) : (
+                          <span className="text-xs text-[var(--color-ink-faint)]">{tr("No proof attached")}</span>
+                        )}
+                        <div className="mt-1">
+                          <AttachProof payoutId={p.id} hasProof={!!p.proofUrl} onDone={load} />
+                        </div>
+                      </Td>
                       <Td>{p.cancelled ? <ToneBadge tone="danger">{tr("Cancelled")}</ToneBadge> : <ToneBadge tone="success">{tr("Paid")}</ToneBadge>}</Td>
                       <Td>
                         {!p.cancelled && (
@@ -271,6 +285,7 @@ function RecordPayout({ balance, onClose, onDone }: { balance: Statement["balanc
   const [mode, setMode] = useState<"amount" | "payments">("payments");
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [form, setForm] = useState({ amount: String(balance.owed), paidOn: today(), reference: "", payoutAccountId: "", note: "" });
+  const [proof, setProof] = useState<{ id: string; name: string } | null>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [formError, setFormError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -310,6 +325,11 @@ function RecordPayout({ balance, onClose, onDone }: { balance: Statement["balanc
     if (!(await ask({ message: tr("Record this payout to {institution}? It is shown to the institution and counted as paid.", { institution: balance.institutionName }), confirmLabel: "Record payout" }))) return;
     setSaving(true);
     setFormError(null);
+    if (!proof) {
+      setErrors({ proofFileId: tr("Attach the proof of payment (the receipt or transfer slip).") });
+      setSaving(false);
+      return;
+    }
     if (byPayments && picked.size === 0) {
       setErrors({ items: "Tick the payments this transfer covers." });
       setSaving(false);
@@ -319,7 +339,7 @@ function RecordPayout({ balance, onClose, onDone }: { balance: Statement["balanc
       const res = await fetch("/api/admin/payouts", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ institutionId: balance.institutionId, ...(byPayments ? { items: unpaid.filter((e) => picked.has(keyOf(e))).map((e) => ({ kind: e.itemKind, paymentId: e.id })) } : { amount: Number(form.amount.replace(/[\s,]/g, "")) }), paidOn: form.paidOn, reference: form.reference, payoutAccountId: form.payoutAccountId || null, note: form.note }),
+        body: JSON.stringify({ institutionId: balance.institutionId, ...(byPayments ? { items: unpaid.filter((e) => picked.has(keyOf(e))).map((e) => ({ kind: e.itemKind, paymentId: e.id })) } : { amount: Number(form.amount.replace(/[\s,]/g, "")) }), paidOn: form.paidOn, reference: form.reference, payoutAccountId: form.payoutAccountId || null, note: form.note, proofFileId: proof.id }),
       });
       const body = await res.json().catch(() => ({}));
       if (!res.ok) {
@@ -421,6 +441,11 @@ function RecordPayout({ balance, onClose, onDone }: { balance: Statement["balanc
         <Field label={tr("Transaction reference")} required error={errors.reference}>
           <TextInput value={form.reference} onChange={(e) => set("reference", e.target.value)} />
         </Field>
+        <div className="sm:col-span-2">
+          <Field label={tr("Proof of payment")} required error={errors.proofFileId} hint={tr("The bank receipt or transfer slip. The institution can open it.")}>
+            <ProofField value={proof} onChange={setProof} />
+          </Field>
+        </div>
         <div className="sm:col-span-2">
           <Field label={tr("Note")} error={errors.note}>
             <TextArea rows={2} value={form.note} onChange={(e) => set("note", e.target.value)} />

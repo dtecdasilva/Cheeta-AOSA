@@ -1,0 +1,2 @@
+ALTER TABLE "institution_payouts" ADD COLUMN "proof_file_id" text;--> statement-breakpoint
+ALTER TABLE "institution_payouts" ADD CONSTRAINT "institution_payouts_proof_file_id_files_id_fk" FOREIGN KEY ("proof_file_id") REFERENCES "public"."files"("id") ON DELETE no action ON UPDATE no action;

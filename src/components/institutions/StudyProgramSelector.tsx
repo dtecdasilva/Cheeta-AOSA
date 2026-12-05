@@ -246,6 +246,15 @@ export function StudyProgramSelector({
                 </Field>
               </div>
 
+              {choice?.programId && (() => {
+                const requirements = institution.faculties.flatMap((f) => f.departments).flatMap((d) => d.programs).find((p) => p.id === choice.programId)?.entryRequirements;
+                return requirements ? (
+                  <div className="mt-3 rounded-lg border border-[var(--color-line)] bg-[var(--color-paper)] px-3 py-2 text-sm">
+                    <p className="font-medium text-[var(--color-ink)]">{tr("Entry requirements")}</p>
+                    <p className="mt-1 whitespace-pre-line text-[var(--color-ink-soft)]">{requirements}</p>
+                  </div>
+                ) : null;
+              })()}
               {choice?.programId && (
                 <p className="mt-3 text-sm text-[var(--color-ink-soft)]">
                   {tr("Available spaces:")}{" "}

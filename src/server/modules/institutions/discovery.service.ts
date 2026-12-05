@@ -132,7 +132,7 @@ export async function getOpenInstitution(id: string): Promise<InstitutionDetails
     if (!faculty) tree.push((faculty = { id: o.program.facultyId, name: o.faculty, departments: [] }));
     let department = faculty.departments.find((d) => d.id === o.program.departmentId);
     if (!department) faculty.departments.push((department = { id: o.program.departmentId, name: o.department, programs: [] }));
-    department.programs.push({ id: o.program.id, code: o.program.code, name: o.program.name, qualification: o.qualification, availableSpaces: o.program.availableSpaces });
+    department.programs.push({ id: o.program.id, code: o.program.code, name: o.program.name, qualification: o.qualification, availableSpaces: o.program.availableSpaces, entryRequirements: o.program.entryRequirements });
   }
 
   const requirements: DocumentRequirement[] = requirementRows.map((r) => ({ id: r.id, name: r.name, description: r.description, required: r.required, bothSides: r.bothSides, alternativeGroup: r.alternativeGroup, fileTypes: r.fileTypes, maxSizeKb: Math.min(r.maxSizeKb, platformMaxUploadKb()) }));

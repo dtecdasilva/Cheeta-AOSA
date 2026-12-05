@@ -54,7 +54,7 @@ export async function getStructure(institutionId: string) {
                 name: q.label,
                 programs: own
                   .filter((p) => p.qualificationId === q.id)
-                  .map((p) => ({ id: p.id, code: p.code, name: p.name, durationYears: p.durationYears, studyMode: p.studyMode, language: p.language, availableSpaces: p.availableSpaces, status: p.status })),
+                  .map((p) => ({ id: p.id, code: p.code, name: p.name, durationYears: p.durationYears, studyMode: p.studyMode, language: p.language, availableSpaces: p.availableSpaces, entryRequirements: p.entryRequirements, status: p.status })),
               })),
           };
         }),

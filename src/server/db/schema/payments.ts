@@ -148,6 +148,8 @@ export const institutionPayouts = pgTable(
     /** The bank or mobile-money transaction reference. */
     reference: text("reference").notNull(),
     note: text("note").notNull().default(""),
+    /** The receipt or transfer slip Cheeta attached (a stored file, purpose "payout-proof"). Null on payouts recorded before this existed. */
+    proofFileId: text("proof_file_id").references(() => files.id),
     recordedBy: text("recorded_by").references(() => users.id),
     cancelledAt: ts("cancelled_at"),
     cancelledBy: text("cancelled_by").references(() => users.id),

@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { DateRangeFilter, FilterBar, FilterSelect, Pager, ResultCount, SearchField, StatStrip, ToneBadge, usePaged } from "@/components/admin/ui";
+import { AttachProof } from "@/components/payouts/ProofUpload";
 import { EMPTY_RANGE, inRange, type DateRange } from "@/lib/admin/filters";
 import { EmptyState, TableFrame, Td, Th } from "@/components/ui";
 import { formatAmount } from "@/lib/currency/data";
@@ -18,6 +19,8 @@ export interface PayoutRow {
   note: string;
   payoutAccount: { label: string; provider: string; accountNumber: string } | null;
   recordedBy: string | null;
+  /** Cheeta's proof of payment (the receipt or transfer slip); null when none was attached. */
+  proofUrl?: string | null;
   recordedAt: string;
   cancelled: { at: string; reason: string } | null;
   /** The payments this payout lists, when it was recorded against specific payments. */
@@ -41,7 +44,7 @@ const day = (iso: string | null) => (iso ? iso.slice(0, 10) : "—");
  * tuition) and every payout. Shown to Cheeta administration and to the
  * institution itself.
  */
-export function PayoutStatement({ s, onCancel, onAllocate }: { s: Statement; onCancel?: (p: PayoutRow) => void; onAllocate?: (p: PayoutRow) => void }) {
+export function PayoutStatement({ s, onCancel, onAllocate, onProofChanged }: { s: Statement; onCancel?: (p: PayoutRow) => void; onAllocate?: (p: PayoutRow) => void; onProofChanged?: () => void }) {
   const tr = useT();
   const b = s.balance;
   // Filters for the payouts table and, separately, for the payments that count towards the balance.
@@ -107,6 +110,7 @@ export function PayoutStatement({ s, onCancel, onAllocate }: { s: Statement; onC
                 <Th>{tr("Amount")}</Th>
                 <Th>{tr("Reference")}</Th>
                 <Th>{tr("Paid into")}</Th>
+                <Th>{tr("Proof")}</Th>
                 <Th>{tr("Status")}</Th>
                 {onCancel && <Th />}
               </tr>
@@ -137,6 +141,20 @@ export function PayoutStatement({ s, onCancel, onAllocate }: { s: Statement; onC
                     {p.note && <p className="mt-0.5 text-xs text-[var(--color-ink-soft)]">{p.note}</p>}
                   </Td>
                   <Td>{p.payoutAccount ? `${p.payoutAccount.label} · ${p.payoutAccount.accountNumber}` : "—"}</Td>
+                  <Td>
+                    {p.proofUrl ? (
+                      <a href={p.proofUrl} target="_blank" rel="noopener noreferrer" className="text-sm underline underline-offset-4">
+                        {tr("View proof")}
+                      </a>
+                    ) : (
+                      <span className="text-xs text-[var(--color-ink-faint)]">{tr("No proof attached")}</span>
+                    )}
+                    {onProofChanged && (
+                      <div className="mt-1">
+                        <AttachProof payoutId={p.id} hasProof={!!p.proofUrl} onDone={onProofChanged} />
+                      </div>
+                    )}
+                  </Td>
                   <Td>
                     {p.cancelled ? (
                       <>

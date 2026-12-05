@@ -286,6 +286,7 @@ export function ProgramManager() {
         studyMode: "FULL_TIME",
         language: "BILINGUAL",
         availableSpaces: 0,
+        entryRequirements: "",
         status: "ACTIVE",
         updatedAt: "",
       })}
@@ -307,6 +308,7 @@ export function ProgramManager() {
         { key: "studyMode", label: tr("Study mode"), kind: "select", required: true, options: modeOptions },
         { key: "language", label: tr("Teaching language"), kind: "select", required: true, options: languageOptions },
         { key: "availableSpaces", label: tr("Places available"), kind: "number", required: true, min: 0, max: 100000, hint: tr("For the current intake.") },
+        { key: "entryRequirements", label: tr("Entry requirements"), kind: "textarea", hint: tr("What an applicant needs to be admitted. Students read this before they apply. Up to 250 words.") },
       ]}
       validate={(p, all, editingId) => ({ code: sameCode(p, all, editingId) ? tr("Another program at this institution already uses this code.") : undefined })}
       columns={[

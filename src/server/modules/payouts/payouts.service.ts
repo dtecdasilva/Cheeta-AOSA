@@ -9,6 +9,7 @@ import {
   feePayments,
   institutionPaymentMethods,
   institutionPayoutItems,
+  files,
   institutionPayouts,
   institutions,
   tuitionAccounts,
@@ -16,6 +17,7 @@ import {
   users,
 } from "@/server/db/schema";
 import { newId } from "@/server/db/ids";
+import { fileUrl } from "@/server/storage/files.service";
 import { audit } from "@/server/audit/audit";
 import { notify } from "@/server/notifications/notifications.service";
 import { assertPermission } from "@/server/auth/access";
@@ -162,6 +164,8 @@ async function payoutsOf(db: Executor, institutionId?: string) {
     note: p.note,
     payoutAccount: p.payoutAccount,
     recordedBy: recordedByName ?? null,
+    /** Where to open Cheeta's proof of payment; null when none was attached. */
+    proofUrl: p.proofFileId ? fileUrl({ id: p.proofFileId }) : null,
     recordedAt: p.createdAt.toISOString(),
     cancelled: p.cancelledAt ? { at: p.cancelledAt.toISOString(), reason: p.cancelReason ?? "" } : null,
   }));
@@ -206,7 +210,32 @@ const recordSchema = z.object({
   reference: requiredText(120),
   payoutAccountId: text(100).nullish(),
   note: text(500).default(""),
+  /** The receipt or transfer slip, uploaded first (POST /api/admin/payout-proofs). */
+  proofFileId: z.string({ error: "Attach the proof of payment (the receipt or transfer slip)." }).trim().min(1, "Attach the proof of payment (the receipt or transfer slip)."),
 });
+
+/** The proof must be a file this administrator uploaded for the purpose, not yet used by another payout. */
+async function assertProof(tx: Executor, user: PublicUser, fileId: string) {
+  const [f] = await tx.select().from(files).where(eq(files.id, fileId)).limit(1);
+  if (!f || f.deletedAt || f.purpose !== "payout-proof" || f.ownerUserId !== user.id) throw new ValidationError({ proofFileId: "Upload the proof of payment again." });
+  const [used] = await tx.select({ id: institutionPayouts.id }).from(institutionPayouts).where(eq(institutionPayouts.proofFileId, fileId)).limit(1);
+  if (used) throw new ValidationError({ proofFileId: "This file is already the proof of another payout. Upload the right one." });
+}
+
+const proofSchema = z.object({ proofFileId: recordSchema.shape.proofFileId });
+
+/** Attaches (or replaces) the proof of payment on a payout, for those recorded before proof was asked for. */
+export async function attachProof(user: PublicUser, id: string, input: unknown) {
+  const v = parseWith(proofSchema, input);
+  return getDb().transaction(async (tx) => {
+    const [p] = await tx.select().from(institutionPayouts).where(eq(institutionPayouts.id, id)).for("update").limit(1);
+    if (!p) throw new NotFoundError("Payout");
+    await assertProof(tx, user, v.proofFileId);
+    await tx.update(institutionPayouts).set({ proofFileId: v.proofFileId, updatedAt: new Date() }).where(eq(institutionPayouts.id, id));
+    await audit(tx, { action: "attach-proof", entityType: "institution-payout", entityId: id, institutionId: p.institutionId, before: { proof: !!p.proofFileId }, after: { proof: true, reference: p.reference } });
+    return { id };
+  });
+}
 
 export async function recordPayout(user: PublicUser, input: unknown) {
   const v = parseWith(recordSchema, input);
@@ -241,6 +270,7 @@ export async function recordPayout(user: PublicUser, input: unknown) {
         throw new ValidationError({ items: `An earlier payout (${loose.map((p) => `${p.reference}, ${p.amount.toLocaleString("en-US")} XAF`).join("; ")}) isn't tied to the payments it settled yet. Tie it to them first so nothing is counted twice.` });
       }
     }
+    await assertProof(tx, user, v.proofFileId);
     const amount = listed.length ? listed.reduce((t, i) => t + i.amount, 0) : v.amount!;
     if (listed.length && v.amount !== undefined && v.amount !== amount) throw new ValidationError({ amount: `The payments chosen add up to ${amount.toLocaleString("en-US")} XAF, not ${v.amount.toLocaleString("en-US")}.` });
     if (amount > balance.owed) {
@@ -264,6 +294,7 @@ export async function recordPayout(user: PublicUser, input: unknown) {
         paidOn: v.paidOn,
         reference: v.reference,
         note: v.note,
+        proofFileId: v.proofFileId,
         payoutAccountId: account?.id ?? null,
         payoutAccount: account
           ? { type: account.type, label: account.label, provider: account.provider, branch: account.branch, accountName: account.accountName, accountNumber: account.accountNumber, swift: account.swift, bankCode: account.bankCode, branchCode: account.branchCode, rib: account.rib }

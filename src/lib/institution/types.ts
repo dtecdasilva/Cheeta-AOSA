@@ -53,6 +53,8 @@ export interface Program {
   studyMode: StudyMode;
   language: TeachingLanguage;
   availableSpaces: number;
+  /** What applicants need to be admitted (at most 250 words). */
+  entryRequirements: string;
   status: RecordStatus;
 }
 

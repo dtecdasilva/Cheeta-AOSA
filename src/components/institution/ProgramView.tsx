@@ -29,6 +29,7 @@ export default async function ProgramView({
             { label: tr("Study mode"), value: tr(STUDY_MODE_LABELS[program.studyMode]) },
             { label: tr("Language"), value: tr(LANGUAGE_LABELS[program.language]) },
             { label: tr("Available spaces"), value: program.availableSpaces },
+            { label: tr("Entry requirements"), value: program.entryRequirements ? <span className="whitespace-pre-line">{program.entryRequirements}</span> : <span className="text-[var(--color-ink-faint)]">{tr("Not given yet")}</span> },
             { label: tr("Status"), value: program.status === "ACTIVE" ? tr("Active") : tr("Inactive") },
           ]}
         />
