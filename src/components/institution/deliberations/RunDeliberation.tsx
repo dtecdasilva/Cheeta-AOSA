@@ -22,6 +22,7 @@ export default function RunDeliberation() {
   const { data: rules } = useRules();
   const { data: options } = useRuleOptions();
   const [rankBy, setRankBy] = useState("");
+  const [thenBy, setThenBy] = useState("");
   const [notes, setNotes] = useState("");
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -33,7 +34,7 @@ export default function RunDeliberation() {
   async function run() {
     setBusy(true);
     setError(null);
-    const r = await runDeliberation({ rankBy: rankBy || undefined, notes: notes || undefined });
+    const r = await runDeliberation({ rankBy: rankBy || undefined, thenBy: rankBy && thenBy ? thenBy : undefined, notes: notes || undefined });
     setBusy(false);
     if (r.ok) router.push(`/institution/deliberations/${r.data.id}`);
     else {
@@ -76,6 +77,19 @@ export default function RunDeliberation() {
             ))}
           </SelectInput>
         </Field>
+
+        {rankBy && (
+          <Field label={tr("Then break ties by")} hint={tr("Used when two applicants have the same value above, before date of submission.")}>
+            <SelectInput value={thenBy} onChange={(e) => setThenBy(e.target.value)}>
+              <option value="">{tr("Date of submission only")}</option>
+              {rankable.filter((c) => c.key !== rankBy).map((c) => (
+                <option key={c.key} value={c.key}>
+                  {tr(c.group)}: {tr(c.label)}
+                </option>
+              ))}
+            </SelectInput>
+          </Field>
+        )}
 
         <Field label={tr("Notes (optional)")}>
           <TextArea value={notes} onChange={(e) => setNotes(e.target.value)} />

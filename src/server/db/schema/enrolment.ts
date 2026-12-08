@@ -88,7 +88,7 @@ export const deliberationRuns = pgTable(
     rankBy: text("rank_by"),
     /** Application-institution ids per outcome. */
     results: jsonb("results")
-      .$type<{ accepted: string[]; unsuccessful: string[]; firstChoice: string[]; secondChoice: string[]; thirdChoice: string[] }>()
+      .$type<{ accepted: string[]; unsuccessful: string[]; review?: string[]; firstChoice: string[]; secondChoice: string[]; thirdChoice: string[] }>()
       .notNull()
       .default({ accepted: [], unsuccessful: [], firstChoice: [], secondChoice: [], thirdChoice: [] }),
     /** The report: counts by stage, and each program's places and who filled them. Worked out when the run is made and kept as it was. */
@@ -190,6 +190,83 @@ export const deliberationNameCharges = pgTable(
   ]
 );
 
+export interface ResultOverride {
+  by: string;
+  byName: string;
+  at: string;
+  reason: string;
+  from: { outcome: "ACCEPTED" | "UNSUCCESSFUL" | "REVIEW"; programId: string | null; choice: number | null; note: string; failedAt: string | null };
+  overCapacity?: boolean;
+}
+
+/**
+ * A batch of applicants brought in from outside the platform: another
+ * application system, or a spreadsheet. Every row is kept in the report,
+ * accepted or not, so nothing is dropped silently.
+ */
+export const externalImportBatches = pgTable(
+  "external_import_batches",
+  {
+    id: id(),
+    institutionId: text("institution_id")
+      .notNull()
+      .references(() => institutions.id),
+    /** What the institution calls the source, e.g. "Faculty of Law paper forms". */
+    source: text("source").notNull(),
+    filename: text("filename").notNull().default(""),
+    rows: integer("rows").notNull().default(0),
+    created: integer("created").notNull().default(0),
+    updated: integer("updated").notNull().default(0),
+    unchanged: integer("unchanged").notNull().default(0),
+    rejected: integer("rejected").notNull().default(0),
+    /** One entry per row that was rejected or that needs attention: the line, the applicant's reference and what was wrong. */
+    report: jsonb("report").$type<{ line: number; reference: string; status: "REJECTED" | "WARNING"; problems: string[] }[]>().notNull().default([]),
+    importedBy: text("imported_by").references(() => users.id),
+    ...timestamps,
+  },
+  (t) => [index("external_import_batches_institution_idx").on(t.institutionId)]
+);
+
+/**
+ * An applicant on a Deliberation List imported from outside. It carries
+ * what the engine needs and nothing more: the choices, and what is known
+ * about the applicant, keyed by the same criteria the rules test. Importing
+ * the same reference again updates the record (and bumps its version) when
+ * something changed, and leaves it alone when nothing did.
+ */
+export const externalApplicants = pgTable(
+  "external_applicants",
+  {
+    id: id(),
+    institutionId: text("institution_id")
+      .notNull()
+      .references(() => institutions.id),
+    batchId: text("batch_id").references(() => externalImportBatches.id),
+    source: text("source").notNull(),
+    /** The source system's own identifier for the application. Unique within the institution. */
+    reference: text("reference").notNull(),
+    /** The source system's identifier for the person, if it has one. */
+    personRef: text("person_ref"),
+    fullName: text("full_name").notNull(),
+    email: text("email"),
+    phone: text("phone"),
+    intake: text("intake"),
+    /** Programs in order of choice (1 to 3). */
+    choices: jsonb("choices").$type<{ rank: number; programId: string }[]>().notNull().default([]),
+    /** What the rules can test: criterion key to value (a score, a grade code, an option, or several options). */
+    facts: jsonb("facts").$type<Record<string, number | string | string[]>>().notNull().default({}),
+    /** Whether the source says the application fee is verified. Only applicants marked so are deliberated. */
+    feeVerified: boolean("fee_verified").notNull().default(true),
+    submittedAt: ts("submitted_at"),
+    version: integer("version").notNull().default(1),
+    /** Hash of the content, to tell a repeat from a change. */
+    contentHash: text("content_hash").notNull(),
+    status: text("status", { enum: ["LISTED", "ADMITTED", "WITHDRAWN"] }).notNull().default("LISTED"),
+    ...timestamps,
+  },
+  (t) => [uniqueIndex("external_applicants_reference_unique").on(t.institutionId, t.reference), index("external_applicants_institution_idx").on(t.institutionId, t.status)]
+);
+
 /**
  * What a deliberation run decided for one application. The per-application
  * record of deliberation: `deliberation_runs.results` keeps the run's
@@ -202,10 +279,12 @@ export const deliberationResults = pgTable(
     deliberationRunId: text("deliberation_run_id")
       .notNull()
       .references(() => deliberationRuns.id, { onDelete: "cascade" }),
-    applicationInstitutionId: text("application_institution_id")
-      .notNull()
-      .references(() => applicationInstitutions.id, { onDelete: "cascade" }),
-    outcome: text("outcome", { enum: ["ACCEPTED", "UNSUCCESSFUL"] }).notNull(),
+    /** Null for an applicant imported from outside the platform (see externalApplicantId). */
+    applicationInstitutionId: text("application_institution_id").references(() => applicationInstitutions.id, { onDelete: "cascade" }),
+    /** Set instead of applicationInstitutionId for an applicant on an imported Deliberation List. */
+    externalApplicantId: text("external_applicant_id").references(() => externalApplicants.id, { onDelete: "cascade" }),
+    /** REVIEW: the evidence needed to decide is missing, so the applicant is neither admitted nor refused. */
+    outcome: text("outcome", { enum: ["ACCEPTED", "UNSUCCESSFUL", "REVIEW"] }).notNull(),
     /** Which ranked choice the applicant qualified for (1 to 3), when accepted. */
     choice: smallint("choice"),
     programId: text("program_id").references(() => programs.id),
@@ -216,10 +295,13 @@ export const deliberationResults = pgTable(
     merit: numeric("merit", { mode: "number" }),
     /** Every stage and why: general conditions, then each choice tried (requirements met or not, a place or not), with each condition's outcome. */
     reasons: jsonb("reasons").$type<Record<string, unknown>>(),
+    /** An authorised change of the outcome made before the run was published: who, when, why, and what the run had said. */
+    override: jsonb("override").$type<ResultOverride>(),
     createdAt: ts("created_at").notNull().defaultNow(),
   },
   (t) => [
     uniqueIndex("deliberation_results_run_application_unique").on(t.deliberationRunId, t.applicationInstitutionId),
+    uniqueIndex("deliberation_results_run_external_unique").on(t.deliberationRunId, t.externalApplicantId),
     index("deliberation_results_application_idx").on(t.applicationInstitutionId),
   ]
 );

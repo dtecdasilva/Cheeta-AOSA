@@ -83,7 +83,7 @@ export async function provisionalCandidates(user: PublicUser) {
     .from(deliberationResults)
     .innerJoin(applicationInstitutions, eq(applicationInstitutions.id, deliberationResults.applicationInstitutionId))
     .where(and(eq(deliberationResults.deliberationRunId, run.id), eq(deliberationResults.outcome, "UNSUCCESSFUL"), eq(applicationInstitutions.status, "I_ACKNOWLEDGED")));
-  const apps = await Promise.all(rows.map((x) => loadApplicationInstitution(db, x.r.applicationInstitutionId)));
+  const apps = await Promise.all(rows.map((x) => loadApplicationInstitution(db, x.r.applicationInstitutionId!)));
   const left = await placesLeft(db, institutionId, [...new Set(apps.flatMap((a) => a.choices.map((c) => c.programId)))]);
   const names = apps.length
     ? await db
@@ -139,6 +139,7 @@ export async function provisionalAdmit(user: PublicUser, input: unknown) {
     if (latest?.id !== hit.run.id) throw new ConflictError("A newer deliberation run has been made since. Use the latest run.");
     if (hit.run.status !== "PUBLISHED") throw new ConflictError("Publish this deliberation run before making provisional offers.");
     if (hit.r.outcome !== "UNSUCCESSFUL") throw new ConflictError("This applicant was admitted by the run; the offer was made when it was published.");
+    if (!hit.r.applicationInstitutionId) throw new ConflictError("This applicant was imported from outside the platform, so provisional offers are made in their own system.");
     const app = await loadApplicationInstitution(tx, hit.r.applicationInstitutionId);
     if (app.status !== "I_ACKNOWLEDGED") throw new ConflictError("This application is no longer on the Deliberation List.");
     const choice = app.choices.find((c) => c.programId === v.programId);

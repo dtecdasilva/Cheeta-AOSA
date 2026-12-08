@@ -16,6 +16,7 @@ interface Overview {
   subscription: { status: "PENDING" | "ACTIVE" | "REJECTED" | "CANCELLED" | "EXPIRED"; subscriptionFee: number; perNameFee: number; decisionNote: string; endsAt: string | null; paymentReference: string } | null;
   namesOnList: number;
   charges: { names: number; amount: number; unpaid: number };
+  usage?: { evaluated: number; since: string | null };
 }
 
 interface ListedName {
@@ -141,6 +142,9 @@ export default function DeliberationAccess({ institutionId }: { institutionId: s
               </div>
             </dl>
 
+            {overview.canDeliberate && overview.usage?.since && (
+              <p className="text-[var(--color-ink-soft)]">{tr("Applicants evaluated this subscription year: {count}. Each applicant counts once, however many times they are run again.", { count: overview.usage.evaluated })}</p>
+            )}
             {overview.canDeliberate && sub && (
               <p className="text-[var(--color-ink-soft)]">
                 {tr("Active until")}{" "}<span className="font-medium text-[var(--color-ink)]">{formatDate(sub.endsAt)}</span>. {tr(overview.charges.names)} name{overview.charges.names === 1 ? "" : "s"}{" "}{tr("charged so far, {value} in total", { value: formatCurrency(overview.charges.amount) })}

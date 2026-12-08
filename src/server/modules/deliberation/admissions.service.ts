@@ -44,6 +44,9 @@ export async function createAdmission(
 ) {
   const { run, result } = params;
   if (result.outcome !== "ACCEPTED" || !result.programId || !result.choice) throw new Error("Only an applicant a run admitted can be given an admission.");
+  // An imported applicant has no application on the platform: their admission is in the Admission List export, not here.
+  const applicationInstitutionId = result.applicationInstitutionId;
+  if (!applicationInstitutionId) throw new Error("Imported applicants are admitted through the Admission List export, not a platform admission.");
   const year = params.at.getUTCFullYear();
   const admissionNumber = `ADM-${year}-${String(await nextCounter(tx, `admission-number:${year}`)).padStart(6, "0")}`;
   const values = {
@@ -62,7 +65,7 @@ export async function createAdmission(
   // Deliberation List, so this only replaces an earlier admission if an application went back onto the list.
   const [row] = await tx
     .insert(admissions)
-    .values({ id: newId("adm"), applicationInstitutionId: result.applicationInstitutionId, ...values })
+    .values({ id: newId("adm"), applicationInstitutionId, ...values })
     .onConflictDoUpdate({ target: admissions.applicationInstitutionId, set: values })
     .returning();
   await audit(tx, {
@@ -70,19 +73,19 @@ export async function createAdmission(
     entityType: "admission",
     entityId: row.id,
     institutionId: params.institutionId,
-    after: { admissionNumber, programId: result.programId, choice: result.choice, applicationInstitutionId: result.applicationInstitutionId, deliberationRunId: run.id, status: "OFFERED" },
+    after: { admissionNumber, programId: result.programId, choice: result.choice, applicationInstitutionId, deliberationRunId: run.id, status: "OFFERED" },
   });
   const [applicant] = await tx
     .select({ id: applications.applicantId, institution: institutions.name })
     .from(applicationInstitutions)
     .innerJoin(applications, eq(applications.id, applicationInstitutions.applicationId))
     .innerJoin(institutions, eq(institutions.id, applicationInstitutions.institutionId))
-    .where(eq(applicationInstitutions.id, result.applicationInstitutionId))
+    .where(eq(applicationInstitutions.id, applicationInstitutionId))
     .limit(1);
   await notifyEvent(tx, {
     event: "admission.offer",
     to: { userId: applicant.id },
-    applicationId: result.applicationInstitutionId,
+    applicationId: applicationInstitutionId,
     values: { "admission.number": admissionNumber, "letter.url": `${env.APP_URL}/student/application/status` },
     inApp: { title: `Offer of admission from ${applicant.institution}`, summary: `${applicant.institution} has offered you a place (${admissionNumber}). Take up the offer and download your admission letter from your application.`, category: "ADMISSION" },
     important: true,

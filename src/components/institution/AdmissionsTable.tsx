@@ -94,6 +94,12 @@ export default function AdmissionsTable({ initialStatus }: { initialStatus?: str
               </Link>
             )}
             <SecondaryButton onClick={reset}>{tr("Reset filters")}</SecondaryButton>
+            <button type="button" className="text-sm underline" onClick={() => window.location.assign("/api/institution/admissions/export?format=csv")}>
+              {tr("Export Admission List (CSV)")}
+            </button>
+            <button type="button" className="text-sm underline" onClick={() => window.location.assign("/api/institution/admissions/export?format=json")}>
+              {tr("Export Admission List (JSON)")}
+            </button>
           </div>
         </div>
       </Card>

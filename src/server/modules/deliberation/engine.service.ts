@@ -1,17 +1,17 @@
 import "server-only";
-import { and, asc, count, desc, eq, inArray, max } from "drizzle-orm";
+import { and, asc, count, desc, eq, inArray, isNotNull, max, sql } from "drizzle-orm";
 import { z } from "zod";
-import { evaluate, inScope, type Condition, type Criterion, type Outcome, type ProgramFacts, type RuleScope } from "@/lib/admission/rules";
+import { evaluate, inScope, needsEvidence, type Condition, type Criterion, type Outcome, type ProgramFacts, type RuleScope } from "@/lib/admission/rules";
 import type { PublicUser } from "@/lib/auth/users";
 import { getDb, type Executor } from "@/server/db/client";
-import { admissionRuleVersions, admissionRules, admissions, applicationInstitutions, applications as applicationInstitutionsApplicant, deliberationResults, deliberationRunRules, deliberationRuns, departments, educationRecords, examinationRecords, examinationSittings, faculties, programs, users } from "@/server/db/schema";
+import { admissionRuleVersions, admissionRules, admissions, applicationInstitutions, applications as applicationInstitutionsApplicant, deliberationResults, deliberationRunRules, deliberationRuns, departments, educationRecords, examinationRecords, examinationSittings, externalApplicants, faculties, programs, users } from "@/server/db/schema";
 import { newId } from "@/server/db/ids";
 import { audit } from "@/server/audit/audit";
 import { assertPermission } from "@/server/auth/access";
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "@/server/http/errors";
 import { parseWith } from "@/server/http/validate";
 import { loadCriteria, loadFacts } from "@/server/modules/admission/criteria";
-import { loadApplicationInstitution, type LoadedApplication } from "@/server/modules/applications/applications.queries";
+import { loadApplicationInstitution } from "@/server/modules/applications/applications.queries";
 import { transition } from "@/server/modules/applications/applications.workflow";
 import { assertCanDeliberate, chargeNames } from "./deliberation.service";
 import { createAdmission } from "./admissions.service";
@@ -91,11 +91,29 @@ interface ChoiceReason {
   /** Place among those who met this program's requirements at this stage. */
   position: number | null;
   competing: number | null;
+  /** The requirements weren't met only because evidence is missing, so the applicant is held for review rather than refused. */
+  review?: boolean;
+}
+
+/** One applicant on the list being deliberated, from the platform or from an import: the same facts, the same stages. */
+interface Candidate {
+  /** The application's id for an AOSA applicant, the imported record's id for an imported one. */
+  id: string;
+  source: "AOSA" | "IMPORT";
+  facts: Awaited<ReturnType<typeof loadFacts>>;
+  /** Schools recorded; null when the source doesn't supply education records (not checked). */
+  educationCount: number | null;
+  merit: number | null;
+  tieBreak: number | null;
+  choices: { rank: number; programId: string; programName: string; facultyId: string; departmentId: string }[];
+  submittedAt: Date | null;
 }
 
 const runSchema = z.object({
   /** A criterion key to rank by when places are short (a number or a grade); omitted ranks by date of submission. */
   rankBy: z.string().trim().max(200).optional(),
+  /** A second criterion to separate applicants with the same ranking value, before date of submission. */
+  thenBy: z.string().trim().max(200).optional(),
   notes: z.string().trim().max(1000).default(""),
 });
 
@@ -135,60 +153,108 @@ export async function runDeliberation(user: PublicUser, input: unknown) {
   ]);
   const names = new Map<string, string>([...progRows, ...facRows, ...depRows].map((x) => [x.id, x.name]));
   const nameOf = (id: string) => names.get(id) ?? id;
-  const capacity = new Map(progRows.map((p) => [p.id, Math.max(0, p.availableSpaces - Number(offered.find((o) => o.programId === p.id)?.n ?? 0))]));
+  // Places already taken by imported applicants a published run admitted (they have no admission record on the platform).
+  const importedOffered = await db
+    .select({ programId: deliberationResults.programId, n: count() })
+    .from(deliberationResults)
+    .innerJoin(deliberationRuns, eq(deliberationRuns.id, deliberationResults.deliberationRunId))
+    .where(and(eq(deliberationRuns.institutionId, institutionId), eq(deliberationRuns.status, "PUBLISHED"), eq(deliberationResults.outcome, "ACCEPTED"), isNotNull(deliberationResults.externalApplicantId)))
+    .groupBy(deliberationResults.programId);
+  const taken = (programId: string) => Number(offered.find((o) => o.programId === programId)?.n ?? 0) + Number(importedOffered.find((o) => o.programId === programId)?.n ?? 0);
+  const capacity = new Map(progRows.map((p) => [p.id, Math.max(0, p.availableSpaces - taken(p.id))]));
   const remaining = new Map(capacity);
 
-  // The Deliberation List, each application with its applicant's facts.
+  // The Deliberation List: the platform's acknowledged applications and the imported applicants, each with the facts the rules test.
   const onList = await db
     .select({ id: applicationInstitutions.id, applicantId: applicationInstitutionsApplicant.applicantId })
     .from(applicationInstitutions)
     .innerJoin(applicationInstitutionsApplicant, eq(applicationInstitutionsApplicant.id, applicationInstitutions.applicationId))
     .where(and(eq(applicationInstitutions.institutionId, institutionId), eq(applicationInstitutions.status, "I_ACKNOWLEDGED")));
-  if (!onList.length) throw new ConflictError("The deliberation list is empty: acknowledge applications first.");
+  const imported = await db.select().from(externalApplicants).where(and(eq(externalApplicants.institutionId, institutionId), eq(externalApplicants.status, "LISTED")));
+  const importedUnpaid = imported.filter((e) => !e.feeVerified);
+  const importedListed = imported.filter((e) => e.feeVerified);
+  if (!onList.length && !importedListed.length) throw new ConflictError(importedUnpaid.length ? `Nothing to deliberate: the ${importedUnpaid.length} imported applicant${importedUnpaid.length === 1 ? " is" : "s are"} waiting for application-fee verification.` : "The deliberation list is empty: acknowledge applications or import a list first.");
   // Applicants still waiting for examination results are held out of the run, not failed: they can be deliberated once the results are in.
-  const waitingRows = await db
-    .selectDistinct({ userId: examinationRecords.userId })
-    .from(examinationRecords)
-    .innerJoin(examinationSittings, eq(examinationSittings.examinationRecordId, examinationRecords.id))
-    .where(and(inArray(examinationRecords.userId, onList.map((r) => r.applicantId)), eq(examinationSittings.resultsStatus, "PENDING")));
+  const waitingRows = onList.length
+    ? await db
+        .selectDistinct({ userId: examinationRecords.userId })
+        .from(examinationRecords)
+        .innerJoin(examinationSittings, eq(examinationSittings.examinationRecordId, examinationRecords.id))
+        .where(and(inArray(examinationRecords.userId, onList.map((r) => r.applicantId)), eq(examinationSittings.resultsStatus, "PENDING")))
+    : [];
   const waiting = new Set(waitingRows.map((w) => w.userId));
   const held = onList.filter((r) => waiting.has(r.applicantId));
   const listed = onList.filter((r) => !waiting.has(r.applicantId));
-  if (!listed.length) throw new ConflictError(`Every application on the list is waiting for examination results (${held.length}). They can be deliberated once the results are in.`);
-  const apps: { app: LoadedApplication; facts: Awaited<ReturnType<typeof loadFacts>>; educationCount: number; merit: number | null }[] = [];
+  if (!listed.length && !importedListed.length) throw new ConflictError(`Every application on the list is waiting for examination results (${held.length}). They can be deliberated once the results are in.`);
+  const tieCriterion = v.thenBy ? criteria.get(v.thenBy) : undefined;
+  if (v.thenBy && (!tieCriterion || (tieCriterion.kind !== "number" && tieCriterion.kind !== "grade"))) throw new ValidationError({ thenBy: "Break ties by a score, a count, points or a grade from the list." });
+  const apps: Candidate[] = [];
   for (const row of listed) {
     const app = await loadApplicationInstitution(db, row.id);
     const facts = await loadFacts(db, app.application.applicantId, criteria);
     const [{ n }] = await db.select({ n: count() }).from(educationRecords).where(eq(educationRecords.userId, app.application.applicantId));
-    apps.push({ app, facts, educationCount: Number(n), merit: v.rankBy ? meritOf(rankCriterion, facts[v.rankBy]) : null });
+    apps.push({
+      id: app.id,
+      source: "AOSA",
+      facts,
+      educationCount: Number(n),
+      merit: v.rankBy ? meritOf(rankCriterion, facts[v.rankBy]) : null,
+      tieBreak: v.thenBy ? meritOf(tieCriterion, facts[v.thenBy]) : null,
+      choices: app.choices.map((c) => ({ rank: c.rank, programId: c.programId, programName: c.programName, facultyId: c.facultyId, departmentId: c.departmentId })),
+      submittedAt: app.submittedAt ?? null,
+    });
+  }
+  for (const e of importedListed) {
+    const facts = e.facts as Candidate["facts"];
+    apps.push({
+      id: e.id,
+      source: "IMPORT",
+      facts,
+      educationCount: null,
+      merit: v.rankBy ? meritOf(rankCriterion, facts[v.rankBy]) : null,
+      tieBreak: v.thenBy ? meritOf(tieCriterion, facts[v.thenBy]) : null,
+      choices: [...e.choices]
+        .sort((a, b) => a.rank - b.rank)
+        .flatMap((c) => {
+          const p = progRows.find((x) => x.id === c.programId);
+          return p ? [{ rank: c.rank, programId: p.id, programName: p.name, facultyId: p.facultyId, departmentId: p.departmentId }] : [];
+        }),
+      submittedAt: e.submittedAt ?? e.createdAt,
+    });
   }
 
-  const ruleOutcome = (rv: RuleVersionRow, facts: (typeof apps)[number]["facts"], program: ProgramFacts): RuleOutcome => {
+  const ruleOutcome = (rv: RuleVersionRow, facts: Candidate["facts"], program: ProgramFacts): RuleOutcome => {
     const outcome = evaluate(rv.condition, facts, program, criteria, nameOf);
     return { ruleId: rv.ruleId, rule: rv.ruleName, version: rv.version, pass: outcome.pass, outcome };
   };
-  const programOf = (c: LoadedApplication["choices"][number]): ProgramFacts => ({ programId: c.programId, facultyId: c.facultyId, departmentId: c.departmentId });
+  const programOf = (c: Candidate["choices"][number]): ProgramFacts => ({ programId: c.programId, facultyId: c.facultyId, departmentId: c.departmentId });
 
-  // Stage 1: general conditions.
-  const state = new Map<string, { general: { pass: boolean; checks: ChoiceReason["checks"]; rules: RuleOutcome[] }; choices: ChoiceReason[]; placed: { rank: number; programId: string } | null }>();
+  // Stage 1: general conditions. Missing evidence (no results, nothing given for a tested detail) holds the applicant for review rather than failing them.
+  type General = { pass: boolean; review: boolean; checks: ChoiceReason["checks"]; rules: RuleOutcome[] };
+  const state = new Map<string, { general: General; choices: ChoiceReason[]; placed: { rank: number; programId: string } | null; review: boolean }>();
   for (const a of apps) {
     const examResults = Object.keys(a.facts).some((k) => k.startsWith("exam:") && k.endsWith(":passes"));
     const checks = [
       { label: "Examination results", pass: examResults, detail: examResults ? "Results recorded" : "No examination results recorded" },
-      { label: "Education", pass: a.educationCount > 0, detail: a.educationCount ? `${a.educationCount} school${a.educationCount === 1 ? "" : "s"} recorded` : "No education recorded" },
+      a.educationCount === null
+        ? { label: "Education", pass: true, detail: "Not supplied by the source (not checked)" }
+        : { label: "Education", pass: a.educationCount > 0, detail: a.educationCount ? `${a.educationCount} school${a.educationCount === 1 ? "" : "s"} recorded` : "No education recorded" },
     ];
-    const first = a.app.choices[0];
+    const first = a.choices[0];
     const rules = general.map((rv) => ruleOutcome(rv, a.facts, first ? programOf(first) : { programId: "", facultyId: "", departmentId: "" }));
-    state.set(a.app.id, { general: { pass: checks.every((c) => c.pass) && rules.every((r) => r.pass), checks, rules }, choices: [], placed: null });
+    const pass = checks.every((c) => c.pass) && rules.every((r) => r.pass);
+    // Both checks are about evidence being there; a rule counts as waiting on evidence only if it could still come out differently.
+    const review = !pass && rules.every((r) => r.pass || needsEvidence(r.outcome));
+    state.set(a.id, { general: { pass, review, checks, rules }, choices: [], placed: null, review: review });
   }
 
-  // Stages 2 to 4: each choice in turn, for those not yet placed.
+  // Stages 2 to 4: each choice in turn, for those not yet placed or held for review.
   for (const rank of [1, 2, 3]) {
-    const contenders: { a: (typeof apps)[number]; reason: ChoiceReason }[] = [];
+    const contenders: { a: Candidate; reason: ChoiceReason }[] = [];
     for (const a of apps) {
-      const st = state.get(a.app.id)!;
-      if (!st.general.pass || st.placed) continue;
-      const choice = a.app.choices.find((c) => c.rank === rank);
+      const st = state.get(a.id)!;
+      if (!st.general.pass || st.placed || st.review) continue;
+      const choice = a.choices.find((c) => c.rank === rank);
       if (!choice) continue;
       const program = progRows.find((p) => p.id === choice.programId);
       const checks = [
@@ -197,16 +263,23 @@ export async function runDeliberation(user: PublicUser, input: unknown) {
       ];
       const pf = programOf(choice);
       const rules = programRules.filter((rv) => inScope(rv.scope, pf)).map((rv) => ruleOutcome(rv, a.facts, pf));
-      const reason: ChoiceReason = { rank, programId: choice.programId, program: choice.programName, requirementsMet: checks.every((c) => c.pass) && rules.every((r) => r.pass), checks, rules, placed: null, position: null, competing: null };
+      const requirementsMet = checks.every((c) => c.pass) && rules.every((r) => r.pass);
+      // Only the rules failed, and only for lack of evidence: hold the applicant, so a lower choice isn't given in place of one that evidence might still win.
+      const review = !requirementsMet && checks.every((c) => c.pass) && rules.every((r) => r.pass || needsEvidence(r.outcome));
+      const reason: ChoiceReason = { rank, programId: choice.programId, program: choice.programName, requirementsMet, checks, rules, placed: null, position: null, competing: null, review: review || undefined };
       st.choices.push(reason);
-      if (reason.requirementsMet) contenders.push({ a, reason });
+      if (review) st.review = true;
+      if (requirementsMet) contenders.push({ a, reason });
     }
-    // Best first: ranking criterion (highest first, unknown last), then who submitted first.
+    // Best first: ranking criterion (highest first, unknown last), then the tie-break, then who submitted first.
     contenders.sort((x, y) => {
       const mx = x.a.merit ?? -Infinity;
       const my = y.a.merit ?? -Infinity;
       if (mx !== my) return my - mx;
-      return (x.a.app.submittedAt?.getTime() ?? 0) - (y.a.app.submittedAt?.getTime() ?? 0);
+      const tx = x.a.tieBreak ?? -Infinity;
+      const ty = y.a.tieBreak ?? -Infinity;
+      if (tx !== ty) return ty - tx;
+      return (x.a.submittedAt?.getTime() ?? 0) - (y.a.submittedAt?.getTime() ?? 0);
     });
     const byProgram = new Map<string, typeof contenders>();
     for (const c of contenders) byProgram.set(c.reason.programId, [...(byProgram.get(c.reason.programId) ?? []), c]);
@@ -218,7 +291,7 @@ export async function runDeliberation(user: PublicUser, input: unknown) {
         c.reason.placed = left > 0;
         if (left > 0) {
           remaining.set(programId, left - 1);
-          state.get(c.a.app.id)!.placed = { rank, programId };
+          state.get(c.a.id)!.placed = { rank, programId };
         }
       });
     }
@@ -227,51 +300,82 @@ export async function runDeliberation(user: PublicUser, input: unknown) {
   // Record the run, its rules, every result and the report, in one go.
   const runId = newId("drun");
   const results = apps.map((a) => {
-    const st = state.get(a.app.id)!;
+    const st = state.get(a.id)!;
     const placed = st.placed;
-    const note = !st.general.pass
-      ? `Did not meet the general conditions: ${[...st.general.checks.filter((c) => !c.pass).map((c) => c.label), ...st.general.rules.filter((r) => !r.pass).map((r) => r.rule)].join(", ")}.`
-      : placed
+    const inReview = !placed && st.review;
+    const missingLines = [
+      ...st.general.checks.filter((c) => !c.pass).map((c) => c.detail),
+      ...st.general.rules.filter((r) => !r.pass).map((r) => `${r.rule}: evidence missing`),
+      ...st.choices.filter((c) => c.review).flatMap((c) => c.rules.filter((r) => !r.pass && needsEvidence(r.outcome)).map((r) => `choice ${c.rank} ${c.program}, ${r.rule}: evidence missing`)),
+    ];
+    const note = placed
       ? `Admitted to ${nameOf(placed.programId)} (choice ${placed.rank}).`
+      : inReview
+      ? `Needs review: ${missingLines.join("; ") || "evidence is missing"}. Not admitted or refused until it is supplied.`
+      : !st.general.pass
+      ? `Did not meet the general conditions: ${[...st.general.checks.filter((c) => !c.pass).map((c) => c.label), ...st.general.rules.filter((r) => !r.pass).map((r) => r.rule)].join(", ")}.`
       : st.choices.length === 0
       ? "No program choices."
       : `Not admitted: ${st.choices.map((c) => `choice ${c.rank}, ${c.program}: ${c.requirementsMet ? `requirements met, no place left (ranked ${c.position} of ${c.competing})` : "requirements not met"}`).join("; ")}.`;
     return {
       id: newId("dres"),
       deliberationRunId: runId,
-      applicationInstitutionId: a.app.id,
-      outcome: placed ? ("ACCEPTED" as const) : ("UNSUCCESSFUL" as const),
+      applicationInstitutionId: a.source === "AOSA" ? a.id : null,
+      externalApplicantId: a.source === "IMPORT" ? a.id : null,
+      outcome: placed ? ("ACCEPTED" as const) : inReview ? ("REVIEW" as const) : ("UNSUCCESSFUL" as const),
       choice: placed?.rank ?? null,
       programId: placed?.programId ?? null,
       note,
-      failedAt: placed ? null : st.general.pass ? "CHOICES" : "GENERAL",
+      failedAt: placed ? null : inReview ? "REVIEW" : st.general.pass ? "CHOICES" : "GENERAL",
       merit: a.merit,
       reasons: { general: st.general, choices: st.choices } as Record<string, unknown>,
     };
   });
-  const ids = (rank: number) => results.filter((r) => r.choice === rank).map((r) => r.applicationInstitutionId);
-  const summary = {
-    listed: apps.length,
-    held: { total: held.length, applications: held.map((h) => h.id) },
-    passedGeneral: [...state.values()].filter((s) => s.general.pass).length,
-    failedGeneral: [...state.values()].filter((s) => !s.general.pass).length,
-    admitted: { total: results.filter((r) => r.outcome === "ACCEPTED").length, firstChoice: ids(1).length, secondChoice: ids(2).length, thirdChoice: ids(3).length },
-    unsuccessful: results.filter((r) => r.outcome === "UNSUCCESSFUL").length,
-    rankBy: v.rankBy ? { key: v.rankBy, label: rankCriterion!.label } : null,
-    rules: versions.map((x) => ({ ruleId: x.ruleId, rule: x.ruleName, version: x.version, kind: isGeneral(x) ? "GENERAL" : "PROGRAM" })),
-    programs: progRows
-      .filter((p) => capacity.get(p.id) || results.some((r) => r.programId === p.id) || [...state.values()].some((s) => s.choices.some((c) => c.programId === p.id)))
-      .map((p) => ({
+  const idOf = (r: (typeof results)[number]) => (r.applicationInstitutionId ?? r.externalApplicantId)!;
+  const ids = (rank: number) => results.filter((r) => r.choice === rank).map(idOf);
+  // Applicants who met a program's requirements but found no place, best first: the program's waiting list, kept as it stood.
+  const waitingFor = (programId: string) =>
+    apps
+      .map((a) => ({ a, reason: state.get(a.id)!.choices.find((c) => c.programId === programId && c.requirementsMet && c.placed === false) }))
+      .filter((x) => x.reason && !state.get(x.a.id)!.placed)
+      .sort((x, y) => (x.reason!.position ?? 0) - (y.reason!.position ?? 0))
+      .map((x) => ({ id: x.a.id, position: x.reason!.position, rank: x.reason!.rank }));
+  const programReport = progRows
+    .filter((p) => capacity.get(p.id) || results.some((r) => r.programId === p.id) || [...state.values()].some((s) => s.choices.some((c) => c.programId === p.id)))
+    .map((p) => {
+      const metRequirements = [...state.values()].filter((s) => s.choices.some((c) => c.programId === p.id && c.requirementsMet)).length;
+      const places = capacity.get(p.id) ?? 0;
+      return {
         programId: p.id,
         program: p.name,
         faculty: nameOf(p.facultyId),
         department: nameOf(p.departmentId),
-        places: capacity.get(p.id) ?? 0,
+        places,
         admitted: results.filter((r) => r.programId === p.id).length,
         byChoice: [1, 2, 3].map((rank) => results.filter((r) => r.programId === p.id && r.choice === rank).length),
         applied: [...state.values()].filter((s) => s.choices.some((c) => c.programId === p.id)).length,
-        metRequirements: [...state.values()].filter((s) => s.choices.some((c) => c.programId === p.id && c.requirementsMet)).length,
-      })),
+        metRequirements,
+        /** More applicants met the requirements at their stage than there were places. */
+        oversubscribed: waitingFor(p.id).length > 0,
+        shortBy: waitingFor(p.id).length,
+        waitingList: waitingFor(p.id),
+      };
+    });
+  const summary = {
+    listed: apps.length,
+    imported: apps.filter((a) => a.source === "IMPORT").length,
+    held: { total: held.length, applications: held.map((h) => h.id) },
+    unpaidImported: importedUnpaid.length,
+    passedGeneral: [...state.values()].filter((s) => s.general.pass).length,
+    failedGeneral: [...state.values()].filter((s) => !s.general.pass && !s.general.review).length,
+    admitted: { total: results.filter((r) => r.outcome === "ACCEPTED").length, firstChoice: ids(1).length, secondChoice: ids(2).length, thirdChoice: ids(3).length },
+    unsuccessful: results.filter((r) => r.outcome === "UNSUCCESSFUL").length,
+    review: results.filter((r) => r.outcome === "REVIEW").length,
+    overrides: [] as { applicationId: string; outcome: string; by: string; at: string; reason: string }[],
+    rankBy: v.rankBy ? { key: v.rankBy, label: rankCriterion!.label } : null,
+    thenBy: v.thenBy ? { key: v.thenBy, label: tieCriterion!.label } : null,
+    rules: versions.map((x) => ({ ruleId: x.ruleId, rule: x.ruleName, version: x.version, kind: isGeneral(x) ? "GENERAL" : "PROGRAM" })),
+    programs: programReport,
   };
 
   await db.transaction(async (tx) => {
@@ -283,13 +387,13 @@ export async function runDeliberation(user: PublicUser, input: unknown) {
       status: "COMPLETED",
       notes: v.notes,
       rankBy: v.rankBy ?? null,
-      results: { accepted: results.filter((r) => r.outcome === "ACCEPTED").map((r) => r.applicationInstitutionId), unsuccessful: results.filter((r) => r.outcome === "UNSUCCESSFUL").map((r) => r.applicationInstitutionId), firstChoice: ids(1), secondChoice: ids(2), thirdChoice: ids(3) },
+      results: { accepted: results.filter((r) => r.outcome === "ACCEPTED").map(idOf), unsuccessful: results.filter((r) => r.outcome === "UNSUCCESSFUL").map(idOf), review: results.filter((r) => r.outcome === "REVIEW").map(idOf), firstChoice: ids(1), secondChoice: ids(2), thirdChoice: ids(3) },
       summary,
       runBy: user.id,
     });
     if (versions.length) await tx.insert(deliberationRunRules).values(versions.map((x) => ({ deliberationRunId: runId, ruleVersionId: x.id, kind: isGeneral(x) ? ("GENERAL" as const) : ("PROGRAM" as const) })));
     await tx.insert(deliberationResults).values(results);
-    await audit(tx, { action: "run", entityType: "deliberation", entityId: runId, institutionId, meta: { listed: summary.listed, admitted: summary.admitted.total, rankBy: v.rankBy ?? null, rules: summary.rules.map((r) => `${r.rule} v${r.version}`) } });
+    await audit(tx, { action: "run", entityType: "deliberation", entityId: runId, institutionId, meta: { listed: summary.listed, imported: summary.imported, admitted: summary.admitted.total, review: summary.review, rankBy: v.rankBy ?? null, rules: summary.rules.map((r) => `${r.rule} v${r.version}`) } });
   });
   return getRun(user, runId);
 }
@@ -311,14 +415,25 @@ export async function getRun(user: PublicUser, id: string) {
   if (!run) throw new NotFoundError("Deliberation run");
   const [rows, [newer], [runner]] = await Promise.all([
     db
-      .select({ r: deliberationResults, reference: applicationInstitutions.reference, applicationNumber: applicationInstitutions.applicationNumber, status: applicationInstitutions.status, applicant: users.fullName, program: programs.name })
+      .select({
+        r: deliberationResults,
+        reference: applicationInstitutions.reference,
+        applicationNumber: applicationInstitutions.applicationNumber,
+        status: applicationInstitutions.status,
+        applicant: users.fullName,
+        externalName: externalApplicants.fullName,
+        externalReference: externalApplicants.reference,
+        externalStatus: externalApplicants.status,
+        program: programs.name,
+      })
       .from(deliberationResults)
-      .innerJoin(applicationInstitutions, eq(applicationInstitutions.id, deliberationResults.applicationInstitutionId))
-      .innerJoin(applicationInstitutionsApplicant, eq(applicationInstitutionsApplicant.id, applicationInstitutions.applicationId))
-      .innerJoin(users, eq(users.id, applicationInstitutionsApplicant.applicantId))
+      .leftJoin(applicationInstitutions, eq(applicationInstitutions.id, deliberationResults.applicationInstitutionId))
+      .leftJoin(applicationInstitutionsApplicant, eq(applicationInstitutionsApplicant.id, applicationInstitutions.applicationId))
+      .leftJoin(users, eq(users.id, applicationInstitutionsApplicant.applicantId))
+      .leftJoin(externalApplicants, eq(externalApplicants.id, deliberationResults.externalApplicantId))
       .leftJoin(programs, eq(programs.id, deliberationResults.programId))
       .where(eq(deliberationResults.deliberationRunId, run.id))
-      .orderBy(asc(deliberationResults.outcome), asc(users.fullName)),
+      .orderBy(asc(deliberationResults.outcome), asc(sql`coalesce(${users.fullName}, ${externalApplicants.fullName})`)),
     db.select({ id: deliberationRuns.id }).from(deliberationRuns).where(and(eq(deliberationRuns.institutionId, run.institutionId), eq(deliberationRuns.runNumber, run.runNumber + 1))).limit(1),
     run.runBy ? db.select({ name: users.fullName }).from(users).where(eq(users.id, run.runBy)).limit(1) : Promise.resolve([]),
   ]);
@@ -333,12 +448,17 @@ export async function getRun(user: PublicUser, id: string) {
     publishedAt: run.publishedAt,
     latest: !newer,
     canPublish: run.status === "COMPLETED" && !newer,
+    canOverride: run.status === "COMPLETED" && !newer && user.role === "INSTITUTION_ADMIN",
     report: run.summary,
     results: rows.map(({ r, ...x }) => ({
+      id: r.id,
+      /** AOSA: an application on the platform. IMPORT: an applicant from an imported list. */
+      source: r.externalApplicantId ? ("IMPORT" as const) : ("AOSA" as const),
       applicationId: r.applicationInstitutionId,
-      applicationNumber: x.applicationNumber ?? x.reference,
-      applicant: x.applicant,
-      currentStatus: x.status,
+      externalId: r.externalApplicantId,
+      applicationNumber: x.applicationNumber ?? x.reference ?? x.externalReference ?? "",
+      applicant: x.applicant ?? x.externalName ?? "",
+      currentStatus: x.status ?? x.externalStatus ?? null,
       outcome: r.outcome,
       choice: r.choice,
       programId: r.programId,
@@ -347,24 +467,50 @@ export async function getRun(user: PublicUser, id: string) {
       merit: r.merit,
       note: r.note,
       reasons: r.reasons,
+      override: r.override ?? null,
     })),
   };
 }
+
+const OUTCOME_LABEL = { ACCEPTED: "Admitted", UNSUCCESSFUL: "Not admitted", REVIEW: "Needs review" } as const;
 
 /** The report as a spreadsheet: one line per applicant, with the outcome and why. */
 export async function runCsv(user: PublicUser, id: string) {
   const run = await getRun(user, id);
   const cell = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
-  const lines = [["Application ID", "Applicant", "Outcome", "Choice", "Program", "Ranking value", "Stopped at", "Reason"].map(cell).join(",")];
-  for (const r of run.results) lines.push([r.applicationNumber, r.applicant, r.outcome === "ACCEPTED" ? "Admitted" : "Not admitted", r.choice ?? "", r.program ?? "", r.merit ?? "", r.failedAt === "GENERAL" ? "General conditions" : r.failedAt === "CHOICES" ? "Program choices" : "", r.note].map(cell).join(","));
+  const waitingPosition = new Map<string, number>();
+  for (const p of ((run.report as { programs?: { waitingList?: { id: string; position: number | null }[] }[] } | null)?.programs ?? [])) for (const w of p.waitingList ?? []) if (w.position) waitingPosition.set(w.id, w.position);
+  const lines = [["Application ID", "Source", "Applicant", "Outcome", "Choice", "Program", "Ranking value", "Stopped at", "Waiting list position", "Overridden by", "Override reason", "Reason"].map(cell).join(",")];
+  for (const r of run.results)
+    lines.push(
+      [
+        r.applicationNumber,
+        r.source === "IMPORT" ? "Imported" : "AOSA",
+        r.applicant,
+        OUTCOME_LABEL[r.outcome],
+        r.choice ?? "",
+        r.program ?? "",
+        r.merit ?? "",
+        r.failedAt === "GENERAL" ? "General conditions" : r.failedAt === "CHOICES" ? "Program choices" : r.failedAt === "REVIEW" ? "Evidence missing" : "",
+        waitingPosition.get(r.applicationId ?? r.externalId ?? "") ?? "",
+        r.override?.byName ?? "",
+        r.override?.reason ?? "",
+        r.note,
+      ]
+        .map(cell)
+        .join(",")
+    );
   return { filename: `deliberation-run-${run.runNumber}.csv`, body: lines.join("\r\n") + "\r\n" };
 }
 
 /**
  * Makes the offers a run proposed: every admitted applicant still on the
  * Deliberation List is offered their place, with the run recorded on the
- * admission. Only the latest run can be published, and only once; to
- * change the outcome, rerun and publish the new run.
+ * admission. Applicants imported from outside have no application on the
+ * platform: they are marked admitted and appear on the Admission List
+ * export, from which the receiving system takes them. Only the latest run
+ * can be published, and only once; to change the outcome, rerun and
+ * publish the new run.
  */
 export async function publishRun(user: PublicUser, id: string) {
   const institutionId = institutionOf(user);
@@ -379,10 +525,17 @@ export async function publishRun(user: PublicUser, id: string) {
     if (newer) throw new ConflictError("A newer run has been made since. Publish the latest run.");
     const admitted = await tx.select().from(deliberationResults).where(and(eq(deliberationResults.deliberationRunId, run.id), eq(deliberationResults.outcome, "ACCEPTED")));
     let offered = 0;
+    let exported = 0;
     const publishedAt = new Date();
     const skipped: string[] = [];
     for (const r of admitted) {
-      const app = await loadApplicationInstitution(tx, r.applicationInstitutionId);
+      if (r.externalApplicantId) {
+        // Imported applicants: admitted on the list; only the export carries them on.
+        await tx.update(externalApplicants).set({ status: "ADMITTED", updatedAt: publishedAt }).where(eq(externalApplicants.id, r.externalApplicantId));
+        exported++;
+        continue;
+      }
+      const app = await loadApplicationInstitution(tx, r.applicationInstitutionId!);
       // Decided by hand since the run was made: left as it is.
       if (app.status !== "I_ACKNOWLEDGED") {
         skipped.push(app.applicationNumber ?? app.reference);
@@ -395,8 +548,142 @@ export async function publishRun(user: PublicUser, id: string) {
       offered++;
     }
     await tx.update(deliberationRuns).set({ status: "PUBLISHED", publishedAt, publishedBy: user.id }).where(eq(deliberationRuns.id, run.id));
-    await audit(tx, { action: "publish", entityType: "deliberation", entityId: run.id, institutionId, meta: { offered, skipped } });
-    return { offered, skipped };
+    await audit(tx, { action: "publish", entityType: "deliberation", entityId: run.id, institutionId, meta: { offered, exported, skipped } });
+    return { offered, exported, skipped };
   });
   return { ...(await getRun(user, id)), published: outcome };
+}
+
+// ---------------------------------------------------------------------------
+// Overrides
+// ---------------------------------------------------------------------------
+
+const overrideSchema = z.object({
+  outcome: z.enum(["ACCEPTED", "UNSUCCESSFUL"]),
+  /** For ACCEPTED: which of the applicant's own programs to admit them to. */
+  programId: z.string().trim().min(1).optional(),
+  reason: z.string().trim().min(10, "Give the reason in at least a sentence (10 characters).").max(1000),
+  /** Admit even though the program has no place left in this run. */
+  allowOverCapacity: z.boolean().default(false),
+});
+
+/** Brings the run's lists and counts into line with its results after an override; the report's per-applicant reasons are left as they were. */
+async function refreshRun(tx: Executor, runId: string) {
+  const [run] = await tx.select().from(deliberationRuns).where(eq(deliberationRuns.id, runId)).limit(1);
+  const rows = await tx.select().from(deliberationResults).where(eq(deliberationResults.deliberationRunId, runId));
+  const idOf = (r: (typeof rows)[number]) => (r.applicationInstitutionId ?? r.externalApplicantId)!;
+  const by = (rank: number) => rows.filter((r) => r.choice === rank && r.outcome === "ACCEPTED").map(idOf);
+  const summary = { ...((run.summary ?? {}) as Record<string, unknown>) } as Record<string, unknown> & { programs?: { programId: string; admitted: number; byChoice: number[] }[]; overrides?: unknown[] };
+  summary.admitted = { total: rows.filter((r) => r.outcome === "ACCEPTED").length, firstChoice: by(1).length, secondChoice: by(2).length, thirdChoice: by(3).length };
+  summary.unsuccessful = rows.filter((r) => r.outcome === "UNSUCCESSFUL").length;
+  summary.review = rows.filter((r) => r.outcome === "REVIEW").length;
+  summary.overrides = rows.filter((r) => r.override).map((r) => ({ applicationId: idOf(r), outcome: r.outcome, by: r.override!.byName, at: r.override!.at, reason: r.override!.reason }));
+  summary.programs = (summary.programs ?? []).map((p) => ({ ...p, admitted: rows.filter((r) => r.programId === p.programId && r.outcome === "ACCEPTED").length, byChoice: [1, 2, 3].map((rank) => rows.filter((r) => r.programId === p.programId && r.choice === rank && r.outcome === "ACCEPTED").length) }));
+  await tx
+    .update(deliberationRuns)
+    .set({
+      summary,
+      results: { accepted: rows.filter((r) => r.outcome === "ACCEPTED").map(idOf), unsuccessful: rows.filter((r) => r.outcome === "UNSUCCESSFUL").map(idOf), review: rows.filter((r) => r.outcome === "REVIEW").map(idOf), firstChoice: by(1), secondChoice: by(2), thirdChoice: by(3) },
+      updatedAt: new Date(),
+    })
+    .where(eq(deliberationRuns.id, runId));
+}
+
+async function loadOverridable(tx: Executor, user: PublicUser, runId: string, resultId: string) {
+  const institutionId = institutionOf(user);
+  if (user.role !== "INSTITUTION_ADMIN") throw new ForbiddenError("Only an institution administrator can override a deliberation result.");
+  await assertAccess(tx, user);
+  const [run] = await tx.select().from(deliberationRuns).where(and(eq(deliberationRuns.id, runId), eq(deliberationRuns.institutionId, institutionId))).limit(1);
+  if (!run) throw new NotFoundError("Deliberation run");
+  if (run.status !== "COMPLETED") throw new ConflictError("A published run can't be changed. Make a new run, then override in that one.");
+  const [newer] = await tx.select({ id: deliberationRuns.id }).from(deliberationRuns).where(and(eq(deliberationRuns.institutionId, institutionId), eq(deliberationRuns.runNumber, run.runNumber + 1))).limit(1);
+  if (newer) throw new ConflictError("A newer run has been made since. Override in the latest run.");
+  const [result] = await tx.select().from(deliberationResults).where(and(eq(deliberationResults.id, resultId), eq(deliberationResults.deliberationRunId, run.id))).limit(1);
+  if (!result) throw new NotFoundError("Deliberation result");
+  return { run, result, institutionId };
+}
+
+/**
+ * An authorised change of one applicant's outcome before the run is published, with the reason, who made it and when.
+ * What the run said is kept inside the override, and the change can be taken back. The applicant can only be admitted
+ * to a program they applied for.
+ */
+export async function overrideResult(user: PublicUser, runId: string, resultId: string, input: unknown) {
+  const v = parseWith(overrideSchema, input);
+  const db = getDb();
+  await db.transaction(async (tx) => {
+    const { run, result, institutionId } = await loadOverridable(tx, user, runId, resultId);
+    if (v.outcome === "ACCEPTED" && !v.programId) throw new ValidationError({ programId: "Choose the program to admit the applicant to." });
+    if (v.outcome === result.outcome && (v.outcome !== "ACCEPTED" || v.programId === result.programId)) throw new ConflictError("The result already says this.");
+
+    let choice: number | null = null;
+    let overCapacity = false;
+    if (v.outcome === "ACCEPTED") {
+      let choices: { rank: number; programId: string }[];
+      if (result.externalApplicantId) {
+        const [e] = await tx.select({ choices: externalApplicants.choices }).from(externalApplicants).where(eq(externalApplicants.id, result.externalApplicantId)).limit(1);
+        choices = e?.choices ?? [];
+      } else {
+        choices = (await loadApplicationInstitution(tx, result.applicationInstitutionId!)).choices;
+      }
+      const picked = choices.find((c) => c.programId === v.programId);
+      if (!picked) throw new ValidationError({ programId: "The applicant didn't apply for this program. Choose one of their choices." });
+      choice = picked.rank;
+      const [prog] = await tx.select().from(programs).where(and(eq(programs.id, v.programId!), eq(programs.institutionId, institutionId))).limit(1);
+      if (!prog) throw new NotFoundError("Program");
+      // Places left: its spaces, less offers already made, less others this run has admitted to it.
+      const [{ made }] = await tx
+        .select({ made: count() })
+        .from(admissions)
+        .where(and(eq(admissions.programId, prog.id), eq(admissions.institutionId, institutionId), inArray(admissions.status, ["OFFERED", "ACCEPTED"])));
+      const [{ importedMade }] = await tx
+        .select({ importedMade: count() })
+        .from(deliberationResults)
+        .innerJoin(deliberationRuns, eq(deliberationRuns.id, deliberationResults.deliberationRunId))
+        .where(and(eq(deliberationRuns.institutionId, institutionId), eq(deliberationRuns.status, "PUBLISHED"), eq(deliberationResults.programId, prog.id), eq(deliberationResults.outcome, "ACCEPTED"), isNotNull(deliberationResults.externalApplicantId)));
+      const [{ inRun }] = await tx
+        .select({ inRun: count() })
+        .from(deliberationResults)
+        .where(and(eq(deliberationResults.deliberationRunId, run.id), eq(deliberationResults.programId, prog.id), eq(deliberationResults.outcome, "ACCEPTED")));
+      const left = prog.availableSpaces - Number(made) - Number(importedMade) - Number(inRun) + (result.outcome === "ACCEPTED" && result.programId === prog.id ? 1 : 0);
+      if (left <= 0) {
+        if (!v.allowOverCapacity) throw new ConflictError(`${prog.name} has no place left in this run. Tick "admit even though there's no place" to go over its places.`);
+        overCapacity = true;
+      }
+    }
+
+    const at = new Date();
+    const [by] = await tx.select({ name: users.fullName }).from(users).where(eq(users.id, user.id)).limit(1);
+    const original = result.override?.from ?? { outcome: result.outcome, programId: result.programId, choice: result.choice, note: result.note, failedAt: result.failedAt };
+    const overrideRecord = { by: user.id, byName: by?.name ?? "", at: at.toISOString(), reason: v.reason, from: original, ...(overCapacity ? { overCapacity: true } : {}) };
+    const programName = v.programId ? (await tx.select({ name: programs.name }).from(programs).where(eq(programs.id, v.programId)).limit(1))[0]?.name : null;
+    await tx
+      .update(deliberationResults)
+      .set({
+        outcome: v.outcome,
+        programId: v.outcome === "ACCEPTED" ? v.programId! : null,
+        choice,
+        failedAt: v.outcome === "ACCEPTED" ? null : "OVERRIDE",
+        note: v.outcome === "ACCEPTED" ? `Admitted to ${programName} (choice ${choice}) by override: ${v.reason}` : `Not admitted, by override: ${v.reason}`,
+        override: overrideRecord,
+      })
+      .where(eq(deliberationResults.id, result.id));
+    await refreshRun(tx, run.id);
+    await audit(tx, { action: "override", entityType: "deliberation", entityId: run.id, institutionId, before: { outcome: original.outcome, programId: original.programId }, after: { outcome: v.outcome, programId: v.programId ?? null, overCapacity }, meta: { resultId: result.id, reason: v.reason } });
+  });
+  return getRun(user, runId);
+}
+
+/** Takes an override back: the result goes back to what the run said. */
+export async function revertOverride(user: PublicUser, runId: string, resultId: string) {
+  const db = getDb();
+  await db.transaction(async (tx) => {
+    const { run, result, institutionId } = await loadOverridable(tx, user, runId, resultId);
+    if (!result.override) throw new ConflictError("This result hasn't been overridden.");
+    const from = result.override.from;
+    await tx.update(deliberationResults).set({ outcome: from.outcome, programId: from.programId, choice: from.choice, note: from.note, failedAt: from.failedAt, override: null }).where(eq(deliberationResults.id, result.id));
+    await refreshRun(tx, run.id);
+    await audit(tx, { action: "override_reverted", entityType: "deliberation", entityId: run.id, institutionId, meta: { resultId: result.id } });
+  });
+  return getRun(user, runId);
 }

@@ -20,6 +20,9 @@ export default function DeliberationsList() {
           <Link href="/institution/rules" className="underline">
             {tr("Admission rules")}
           </Link>
+          <Link href="/institution/deliberations/imports" className="underline">
+            {tr("Import applicants")}
+          </Link>
           <Link href="/institution/deliberations/run" className="font-medium underline">
             {tr("Run deliberation")}
           </Link>
@@ -41,6 +44,7 @@ export default function DeliberationsList() {
                 <div className="text-sm text-[var(--color-ink-soft)]">{formatDateTime(r.createdAt)}</div>
                 <div className="mt-2 text-xs text-[var(--color-ink-soft)]">
                   {tr("{listed} on the list · {admitted} admitted · {unsuccessful} not admitted", { listed: r.summary.listed, admitted: r.summary.admitted.total, unsuccessful: r.summary.unsuccessful })}
+                  {r.summary.review ? ` · ${tr("{count} need review", { count: r.summary.review })}` : ""}
                   {r.summary.rankBy ? ` · ${tr("ranked by {criterion}", { criterion: tr(r.summary.rankBy.label) })}` : ""}
                 </div>
                 {r.notes && <div className="mt-1 text-xs text-[var(--color-ink-soft)]">{r.notes}</div>}

@@ -180,7 +180,31 @@ export interface Outcome {
   pass: boolean;
   /** A sentence saying what was required and what the applicant has. */
   detail: string;
+  /** True when the condition failed only because the applicant has nothing recorded for it (so the evidence is missing, not insufficient). */
+  missing?: boolean;
   children?: Outcome[];
+}
+
+/**
+ * Whether a failed outcome could still turn out differently if the missing evidence arrived.
+ * A failure with a real value is final; an AND fails for good if any part fails with evidence,
+ * and an OR could still pass if any part is waiting on evidence.
+ */
+export function needsEvidence(o: Outcome): boolean {
+  if (o.pass) return false;
+  if (o.type === "AND") return (o.children ?? []).filter((c) => !c.pass).every(needsEvidence);
+  if (o.type === "OR") return (o.children ?? []).some(needsEvidence);
+  return !!o.missing;
+}
+
+/**
+ * Nothing is known where something should be. A subject missing from an examination the applicant did sit is a
+ * result (they didn't pass it); the whole examination missing, or a personal detail not given, is a gap in the evidence.
+ */
+function isGap(key: string, facts: Facts): boolean {
+  const value = facts[key];
+  if (value !== undefined && !(Array.isArray(value) && value.length === 0)) return false;
+  return !key.startsWith("exam:") || facts[`exam:${key.split(":")[1]}:passes`] === undefined;
 }
 
 export function inScope(scope: RuleScope, program: ProgramFacts): boolean {
@@ -212,9 +236,10 @@ export function evaluate(c: Condition, facts: Facts, program: ProgramFacts, crit
       if (c.type === "OPTION") {
         const opts = c.options ?? [];
         const pass = Array.isArray(value) ? value.some((v) => opts.includes(v)) : value !== undefined && opts.includes(String(value));
-        return { type: c.type, pass, detail: `${label}: one of ${opts.join(", ")}; has ${shown}` };
+        const none = value === undefined || (Array.isArray(value) && value.length === 0);
+        return { type: c.type, pass, missing: !pass && none && isGap(criterion.key, facts), detail: `${label}: one of ${opts.join(", ")}; has ${shown}` };
       }
-      if (value === undefined || Array.isArray(value)) return { type: c.type, pass: false, detail: `${label}: ${requirement(c)}; has none` };
+      if (value === undefined || Array.isArray(value)) return { type: c.type, pass: false, missing: isGap(criterion.key, facts), detail: `${label}: ${requirement(c)}; has none` };
       const v = rank(criterion, value);
       const lo = c.min !== undefined ? rank(criterion, c.min) : -Infinity;
       const hi = c.max !== undefined ? rank(criterion, c.max) : Infinity;

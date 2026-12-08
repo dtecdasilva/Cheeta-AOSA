@@ -3,7 +3,7 @@ import { and, count, desc, eq, gt, inArray, isNull, lte, sql, sum } from "drizzl
 import { z } from "zod";
 import type { PublicUser } from "@/lib/auth/users";
 import { getDb, type Executor } from "@/server/db/client";
-import { applicationInstitutions, applications, deliberationNameCharges, deliberationSubscriptions, institutions, programChoices, programs, users } from "@/server/db/schema";
+import { applicationInstitutions, applications, deliberationNameCharges, deliberationResults, deliberationRuns, deliberationSubscriptions, institutions, programChoices, programs, users } from "@/server/db/schema";
 import { newId } from "@/server/db/ids";
 import { audit } from "@/server/audit/audit";
 import { hasPermission } from "@/server/auth/access";
@@ -144,6 +144,20 @@ function present(s: Subscription) {
 // ---------------------------------------------------------------------------
 
 /** Where the institution stands: the prices, its subscription, whether it may deliberate, and what it has been charged. */
+/**
+ * How many different applicants the subscription's runs have evaluated since it started. An applicant counts once,
+ * however many runs, choices or corrections follow; imported applicants count the same way. Reported only: no limit is enforced.
+ */
+async function usageSince(db: Executor, institutionId: string, since: Date | null): Promise<{ evaluated: number; since: string | null }> {
+  if (!since) return { evaluated: 0, since: null };
+  const [row] = await db
+    .select({ n: sql<number>`count(distinct coalesce(${deliberationResults.applicationInstitutionId}, ${deliberationResults.externalApplicantId}))` })
+    .from(deliberationResults)
+    .innerJoin(deliberationRuns, eq(deliberationRuns.id, deliberationResults.deliberationRunId))
+    .where(and(eq(deliberationRuns.institutionId, institutionId), sql`${deliberationRuns.createdAt} >= ${since}`));
+  return { evaluated: Number(row?.n ?? 0), since: since.toISOString() };
+}
+
 export async function getDeliberationOverview(user: PublicUser) {
   const institutionId = institutionOf(user);
   const db = getDb();
@@ -163,6 +177,7 @@ export async function getDeliberationOverview(user: PublicUser) {
     canRequest: user.role === "INSTITUTION_ADMIN" && fees.set && !active && latest?.status !== "PENDING",
     namesOnList: listed,
     charges: subscription ? await chargeSummary(db, eq(deliberationNameCharges.subscriptionId, subscription.id)) : { names: 0, amount: 0, unpaid: 0 },
+    usage: await usageSince(db, institutionId, active?.startsAt ? new Date(active.startsAt) : null),
   };
 }
 
