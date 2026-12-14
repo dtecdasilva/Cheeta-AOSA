@@ -15,7 +15,7 @@ import { useRecordForm } from "./useRecordForm";
 import { useT } from "@/lib/i18n/client";
 
 /**
- * Adds one of the institution's payout accounts (where Cheeta AOSA pays
+ * Adds one of the institution's pay-in accounts (where Cheeta AOSA pays
  * it), or edits one. The detail
  * fields shown, what they are called and which are required follow the
  * kind chosen (src/lib/institution/paymentMethods.ts); the API applies the

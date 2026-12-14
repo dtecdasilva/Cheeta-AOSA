@@ -44,8 +44,9 @@ const day = (iso: string | null) => (iso ? iso.slice(0, 10) : "—");
  * tuition) and every payout. Shown to Cheeta administration and to the
  * institution itself.
  */
-export function PayoutStatement({ s, onCancel, onAllocate, onProofChanged }: { s: Statement; onCancel?: (p: PayoutRow) => void; onAllocate?: (p: PayoutRow) => void; onProofChanged?: () => void }) {
+export function PayoutStatement({ s, onCancel, onAllocate, onProofChanged, admin = false }: { admin?: boolean; s: Statement; onCancel?: (p: PayoutRow) => void; onAllocate?: (p: PayoutRow) => void; onProofChanged?: () => void }) {
   const tr = useT();
+  const pw = (adminText: string, institutionText: string, vars?: Record<string, string | number>) => tr(admin ? adminText : institutionText, vars);
   const b = s.balance;
   // Filters for the payouts table and, separately, for the payments that count towards the balance.
   const [pq, setPq] = useState("");
@@ -80,20 +81,20 @@ export function PayoutStatement({ s, onCancel, onAllocate, onProofChanged }: { s
     <div className="space-y-6">
       <StatStrip
         stats={[
-          { label: tr("Owed now"), value: money(b.owed), detail: b.lastPaidOn ? tr("Last payout {date}", { date: b.lastPaidOn }) : tr("No payout yet") },
+          { label: tr("Owed now"), value: money(b.owed), detail: b.lastPaidOn ? pw("Last payout {date}", "Last pay-in {date}", { date: b.lastPaidOn }) : pw("No payout yet", "No pay-in yet") },
           { label: tr("Application fees"), value: money(b.applicationFees), detail: tr("Approved by Cheeta") },
           { label: tr("Tuition"), value: money(b.tuition), detail: tr("Verified by Cheeta") },
-          { label: tr("Paid out"), value: money(b.paidOut) },
+          { label: pw("Paid out", "Received"), value: money(b.paidOut) },
         ]}
       />
 
       <section className="space-y-3">
         <div>
-          <p className="text-lg font-semibold tracking-tight text-[var(--color-ink)]">{tr("Payouts")}</p>
-          <p className="mt-0.5 text-sm text-[var(--color-ink-soft)]">{tr("Money Cheeta has sent. A cancelled payout stays listed and no longer counts.")}</p>
+          <p className="text-lg font-semibold tracking-tight text-[var(--color-ink)]">{pw("Payouts", "Pay-ins")}</p>
+          <p className="mt-0.5 text-sm text-[var(--color-ink-soft)]">{pw("Money Cheeta has sent. A cancelled payout stays listed and no longer counts.", "Money Cheeta has sent you. A cancelled pay-in stays listed and no longer counts.")}</p>
         </div>
         {s.payouts.length === 0 ? (
-          <EmptyState message={tr("No payouts yet.")} />
+          <EmptyState message={pw("No payouts yet.", "No pay-ins yet.")} />
         ) : (
           <>
           <FilterBar active={!!(pq || pstatus || prange.from || prange.to)} onClear={() => (setPq(""), setPstatus(""), setPrange(EMPTY_RANGE))}>
@@ -101,8 +102,8 @@ export function PayoutStatement({ s, onCancel, onAllocate, onProofChanged }: { s
             <FilterSelect label="Status" value={pstatus} onChange={setPstatus} options={[{ value: "paid", label: "Paid" }, { value: "cancelled", label: "Cancelled" }]} />
             <DateRangeFilter value={prange} onChange={setPrange} label="Paid on" />
           </FilterBar>
-          <ResultCount shown={payouts.length} total={s.payouts.length} noun={tr("payouts")} />
-          {payouts.length === 0 ? <EmptyState message={tr("No payout matches these filters.")} /> : (
+          <ResultCount shown={payouts.length} total={s.payouts.length} noun={pw("payouts", "pay-ins")} />
+          {payouts.length === 0 ? <EmptyState message={pw("No payout matches these filters.", "No pay-in matches these filters.")} /> : (
           <TableFrame>
             <thead>
               <tr>
@@ -201,7 +202,7 @@ export function PayoutStatement({ s, onCancel, onAllocate, onProofChanged }: { s
           <FilterBar active={!!(eq || ekind || epaid || erange.from || erange.to)} onClear={() => (setEq(""), setEkind(""), setEpaid(""), setErange(EMPTY_RANGE))}>
             <SearchField value={eq} onChange={setEq} placeholder="Student, application or bank code" />
             <FilterSelect label="Kind" value={ekind} onChange={setEkind} options={[{ value: "FEE", label: "Application fee" }, { value: "TUITION", label: "Tuition" }]} />
-            <FilterSelect label="Payout" value={epaid} onChange={setEpaid} options={[{ value: "paid", label: "Listed in a payout" }, { value: "unpaid", label: "Not listed in a payout" }]} />
+            <FilterSelect label={admin ? "Payout" : "Pay-in"} value={epaid} onChange={setEpaid} options={[{ value: "paid", label: admin ? "Listed in a payout" : "Listed in a pay-in" }, { value: "unpaid", label: admin ? "Not listed in a payout" : "Not listed in a pay-in" }]} />
             <DateRangeFilter value={erange} onChange={setErange} label="Approved" />
           </FilterBar>
           <ResultCount shown={earned.length} total={s.earned.length} noun={tr("payments")} />
@@ -226,7 +227,7 @@ export function PayoutStatement({ s, onCancel, onAllocate, onProofChanged }: { s
                   <Td>{e.student}</Td>
                   <Td className="font-mono text-xs">{e.reference}</Td>
                   <Td className="font-mono text-xs">{e.bankCode}</Td>
-                  <Td className="text-xs">{e.payoutId ? <span className="font-mono">{s.payouts.find((p) => p.id === e.payoutId)?.reference ?? tr("Paid")}</span> : <span className="text-[var(--color-ink-faint)]">{tr("Not listed in a payout")}</span>}</Td>
+                  <Td className="text-xs">{e.payoutId ? <span className="font-mono">{s.payouts.find((p) => p.id === e.payoutId)?.reference ?? tr("Paid")}</span> : <span className="text-[var(--color-ink-faint)]">{pw("Not listed in a payout", "Not listed in a pay-in")}</span>}</Td>
                   <Td className="whitespace-nowrap text-right tabular-nums">{money(e.amount)}</Td>
                 </tr>
               ))}

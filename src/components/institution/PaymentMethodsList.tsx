@@ -29,10 +29,10 @@ export default function PaymentMethodsList() {
 
   return (
     <InstitutionListShell
-      title={tr("Payout accounts")}
+      title={tr("Pay-in accounts")}
       addHref="/institution/payment-methods/add"
       addLabel={tr("Add account")}
-      emptyMessage={tr("No payout accounts yet.")}
+      emptyMessage={tr("No pay-in accounts yet.")}
       canEdit={canEdit}
       loading={!items && !error}
       error={error}

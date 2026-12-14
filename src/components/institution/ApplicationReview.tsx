@@ -334,7 +334,7 @@ function PaymentPanel({ app, onVerify }: { app: ReviewApplication; onVerify: (de
 
   return (
     <Card padded={false}>
-      <CardHeader title={tr("Application fee")} description={tr("Paid to Cheeta AOSA and approved by Cheeta administration. Cheeta pays your institution this fee under Payouts; confirm below once you have received it.")} />
+      <CardHeader title={tr("Application fee")} description={tr("Paid to Cheeta AOSA and approved by Cheeta administration. Cheeta pays your institution this fee under Pay-ins; confirm below once you have received it.")} />
       <DescriptionList
         items={[
           { label: tr("Bank code"), value: <span className="font-mono">{p.bankCode}</span> },

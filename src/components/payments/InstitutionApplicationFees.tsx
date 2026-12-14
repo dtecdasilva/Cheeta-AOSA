@@ -104,7 +104,7 @@ export function InstitutionApplicationFees() {
             ]}
           />
           <FilterSelect
-            label={tr("Cheeta payout")}
+            label={tr("Cheeta pay-in")}
             value={payout}
             onChange={(v) => (setPayout(v), setPage(1))}
             options={[
@@ -191,7 +191,7 @@ export function InstitutionApplicationFees() {
                     <div className="flex flex-col items-start gap-1.5">
                       {!fee.sent && fee.confirmation.status === "PENDING" && <p className="max-w-[12rem] whitespace-normal text-xs text-[var(--color-ink-soft)]">{tr("Cheeta hasn't paid this out yet.")}</p>}
                       {fee.confirmation.status !== "VERIFIED" && (
-                        <button type="button" disabled={working === fee.id || !fee.sent} title={fee.sent ? undefined : tr("You can confirm once Cheeta records the payout.")} onClick={() => void confirm(fee)} className={buttonClass("primary")}>
+                        <button type="button" disabled={working === fee.id || !fee.sent} title={fee.sent ? undefined : tr("You can confirm once Cheeta records the pay-in.")} onClick={() => void confirm(fee)} className={buttonClass("primary")}>
                           {working === fee.id ? tr("Confirming…") : tr("Confirm received")}
                         </button>
                       )}

@@ -27,7 +27,7 @@ function Note() {
   return (
     <p className="mb-6 flex items-start gap-2 rounded-lg border border-[var(--color-line)] bg-[var(--color-info-soft)] px-4 py-3 text-sm text-[var(--color-ink)]">
       <Info className="mt-0.5 h-4 w-4 shrink-0 text-[var(--color-info)]" strokeWidth={1.75} />
-      {tr("Students pay tuition to Cheeta AOSA, which verifies every payment and pays your institution under Payouts. While a payment is being checked you see only the student's first name and “not paid”. Once it's approved it appears here with a bank code.")}
+      {tr("Students pay tuition to Cheeta AOSA, which verifies every payment and pays your institution under Pay-ins. While a payment is being checked you see only the student's first name and “not paid”. Once it's approved it appears here with a bank code.")}
     </p>
   );
 }
@@ -233,7 +233,7 @@ export function InstitutionTuitionAccount({ id, institutionId, basePath, staffNa
       <div className="mt-6 grid gap-6 xl:grid-cols-[minmax(0,1fr)_20rem]">
         <div className="min-w-0 space-y-6">
           <Card padded={false}>
-            <CardHeader title={tr("Approved payments")} description={tr("Verified by Cheeta AOSA. Cheeta pays your institution these amounts under Payouts.")} />
+            <CardHeader title={tr("Approved payments")} description={tr("Verified by Cheeta AOSA. Cheeta pays your institution these amounts under Pay-ins.")} />
             {v.confirmedPayments.length === 0 ? (
               <p className="px-5 py-8 text-center text-sm text-[var(--color-ink-soft)]">{tr("No approved payments yet.")}</p>
             ) : (

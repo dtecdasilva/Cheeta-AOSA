@@ -8,7 +8,7 @@ export default async function Page() {
   await requireRole(["INSTITUTION_ADMIN", "INSTITUTION_ADMISSION_USER"]);
   return (
     <main className={PAGE_MAIN_CLASS}>
-      <PageHeading title={tr("Payout Accounts")} description={tr("Where Cheeta AOSA pays your institution what it collects for you.")} />
+      <PageHeading title={tr("Pay-in Accounts")} description={tr("Where Cheeta AOSA pays your institution what it collects for you.")} />
       <PaymentMethodsList />
     </main>
   );

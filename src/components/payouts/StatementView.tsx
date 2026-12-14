@@ -78,11 +78,11 @@ export function StatementView({ url, admin = false }: { url: string; admin?: boo
         </Link>
       )}
       <PageHeading
-        title={admin && s ? tr("Payouts to {institution}", { institution: s.balance.institutionName }) : tr("Payouts")}
+        title={admin ? (s ? tr("Payouts to {institution}", { institution: s.balance.institutionName }) : tr("Payouts")) : tr("Pay-ins")}
         description={
           admin
             ? tr("What Cheeta owes this institution, how that figure is made up, and every payout recorded.")
-            : tr("Applicants pay Cheeta AOSA. Cheeta pays you the application fee of every payment it approves and every tuition payment it verifies, into your verified payout accounts. This is what Cheeta owes you and what it has paid.")
+            : tr("Applicants pay Cheeta AOSA. Cheeta pays you the application fee of every payment it approves and every tuition payment it verifies, into your verified pay-in accounts. This is what Cheeta owes you and what it has paid.")
         }
       />
       {error && <FormError>{tr(error)}</FormError>}
@@ -121,7 +121,7 @@ export function StatementView({ url, admin = false }: { url: string; admin?: boo
           </div>
         </section>
       )}
-      {!s ? !error && <p className="text-sm text-[var(--color-ink-soft)]">{tr("Loading…")}</p> : <PayoutStatement s={s} onCancel={admin ? (p) => void cancel(p) : undefined} onAllocate={admin ? (p) => { setTying(p); setPicked(new Set()); setTieError(null); } : undefined} onProofChanged={admin ? load : undefined} />}
+      {!s ? !error && <p className="text-sm text-[var(--color-ink-soft)]">{tr("Loading…")}</p> : <PayoutStatement admin={admin} s={s} onCancel={admin ? (p) => void cancel(p) : undefined} onAllocate={admin ? (p) => { setTying(p); setPicked(new Set()); setTieError(null); } : undefined} onProofChanged={admin ? load : undefined} />}
     </div>
   );
 }

@@ -74,7 +74,7 @@ const NAV_SECTIONS: { title: string | null; items: NavItem[] }[] = [
     items: [
       { label: "Application Fees", href: "/institution/payments", icon: Receipt },
       { label: "Tuition Verification", href: "/institution/tuition", icon: BadgeCheck },
-      { label: "Payouts", href: "/institution/payouts", icon: HandCoins },
+      { label: "Pay-ins", href: "/institution/payouts", icon: HandCoins },
     ],
   },
   {
@@ -99,7 +99,7 @@ const NAV_SECTIONS: { title: string | null; items: NavItem[] }[] = [
     title: "Settings",
     items: [
       { label: "Upload Requirements", href: "/institution/uploads/requirements", icon: Upload },
-      { label: "Payout Accounts", href: "/institution/payment-methods", icon: CreditCard },
+      { label: "Pay-in Accounts", href: "/institution/payment-methods", icon: CreditCard },
       { label: "Billing", href: "/institution/billing", icon: Wallet },
     ],
   },
