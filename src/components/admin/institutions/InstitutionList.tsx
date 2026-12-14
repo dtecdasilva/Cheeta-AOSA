@@ -40,6 +40,17 @@ export function InstitutionList() {
   const { slice, ...pager } = usePaged(filtered, 15);
   const appCount = (id: string) => data.applications.filter((a) => a.institutionId === id).length;
 
+  const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
+  const [notice, setNotice] = useState("");
+  const storeError = institutionStore.useError(); // shown by AdminDataNotice
+
+  async function remove(id: string, name: string) {
+    setConfirmDelete(null);
+    setNotice("");
+    const done = await institutionStore.remove(id);
+    if (done !== false) setNotice(tr("{name} deleted.", { name }));
+  }
+
   function setActive(id: string, active: boolean) {
     institutionStore.update(id, { status: active ? "ACTIVE" : "INACTIVE", updatedAt: new Date().toISOString() });
   }
@@ -47,6 +58,7 @@ export function InstitutionList() {
   return (
     <>
       <AdminDataNotice />
+      {notice && !storeError && <p role="status" className="mb-4 text-sm text-[var(--color-ink-soft)]">{notice}</p>}
       <PageHeading
         title={tr("Institutions")}
         description={tr("Every institution on the platform, with its accreditation, location and contact.")}
@@ -154,6 +166,21 @@ export function InstitutionList() {
                         {tr("Edit")}
                       </Link>
                       <StatusToggle active={i.status === "ACTIVE"} name="this institution" onChange={(next) => setActive(i.id, next)} />
+                      {confirmDelete === i.id ? (
+                        <span className="flex items-center gap-2 text-sm">
+                          <span className="text-[var(--color-ink-soft)]">{tr("Delete?")}</span>
+                          <button type="button" onClick={() => remove(i.id, i.name)} className="font-medium text-[var(--color-danger)] underline underline-offset-4">
+                            {tr("Yes")}
+                          </button>
+                          <button type="button" onClick={() => setConfirmDelete(null)} className="text-[var(--color-ink-soft)] underline underline-offset-4">
+                            {tr("Cancel")}
+                          </button>
+                        </span>
+                      ) : (
+                        <button type="button" onClick={() => { setConfirmDelete(i.id); setNotice(""); institutionStore.clearError(); }} className="text-sm text-[var(--color-danger)] underline underline-offset-4">
+                          {tr("Delete")}
+                        </button>
+                      )}
                     </div>
                   </Td>
                 </tr>

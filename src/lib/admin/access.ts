@@ -73,6 +73,7 @@ export const SAMPLE_ACCOUNTS: PlatformAccount[] = SEEDS.map(([id, fullName, emai
  */
 export const accountStore = createApiCollection<PlatformAccount>("accounts", () => [], {
   url: "/api/admin/accounts",
+  canRemove: true,
   fromApi: (r) => ({
     id: String(r.id),
     fullName: String(r.fullName ?? ""),

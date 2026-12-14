@@ -11,7 +11,8 @@ import { audit } from "@/server/audit/audit";
 import { clearUserPermissions } from "@/server/auth/access";
 import { ConflictError, NotFoundError, ValidationError } from "@/server/http/errors";
 import { requiredText } from "@/server/http/validate";
-import type { ResourceDef } from "@/server/modules/resource";
+import { deleteResource, type ResourceDef } from "@/server/modules/resource";
+import { dependentsOf, describeDependents } from "@/server/modules/dependents";
 import { resetUrlFor, sendLoginCredentials, sendPasswordReset as sendResetEmail } from "@/server/notifications/delivery";
 import { env } from "@/server/config/env";
 
@@ -43,6 +44,16 @@ export const accountResource: ResourceDef<z.ZodObject> = {
   statusColumn: users.status,
   institutionColumn: users.institutionId,
   present,
+  /** Only an account with no history of its own (a test account, or one made by mistake). Otherwise: deactivate it. */
+  async remove(db, row) {
+    const id = String(row.id);
+    if (row.role === "AOSA_ADMIN") {
+      const others = await db.select({ id: users.id }).from(users).where(and(eq(users.role, "AOSA_ADMIN"), eq(users.status, "ACTIVE"), ne(users.id, id))).limit(1);
+      if (!others.length) throw new ConflictError("The last active administrator can't be deleted.");
+    }
+    const history = await dependentsOf(db, users, id, { alsoCount: ["applications"] });
+    if (history.length) throw new ConflictError(`This account already has records (${describeDependents(history)}), so it can't be deleted. Deactivate it instead.`);
+  },
 };
 
 const roleEnum = z.enum(ROLES as [Role, ...Role[]]);
@@ -187,4 +198,10 @@ export async function setTemporaryPassword(id: string, actorId: string) {
     .where(eq(users.id, id));
   await audit(db, { action: "password_set_by_admin", entityType: "account", entityId: id, institutionId: user.institutionId });
   return { temporaryPassword };
+}
+
+/** Deletes an account (see accountResource.remove). Nobody deletes the account they are signed in with. */
+export async function deleteAccount(id: string, actorId: string) {
+  if (id === actorId) throw new ValidationError({ status: "You can't delete the account you are signed in with." });
+  await deleteResource(accountResource, id, {});
 }

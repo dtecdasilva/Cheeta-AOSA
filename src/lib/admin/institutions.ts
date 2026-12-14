@@ -129,6 +129,7 @@ const str = (v: unknown) => (typeof v === "string" ? v : "");
  */
 export const institutionStore = createApiCollection<AdminInstitution>("institutions", seedInstitutions, {
   url: "/api/admin/institutions",
+  canRemove: true,
   readFallback: "/api/reference/institutions",
   fromApi: (r) => ({
     id: str(r.id),

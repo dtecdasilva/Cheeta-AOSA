@@ -316,10 +316,11 @@ export function RecordManager<T extends Managed>(props: RecordManagerProps<T>) {
                               <span className="text-[var(--color-ink-soft)]">{tr("Delete?")}</span>
                               <button
                                 type="button"
-                                onClick={() => {
-                                  store.remove(item.id);
+                                onClick={async () => {
                                   setConfirmDelete(null);
-                                  setNotice(`${props.nameOf(item)} deleted.`);
+                                  setNotice("");
+                                  const done = await store.remove(item.id);
+                                  if (done !== false) setNotice(tr("{name} deleted.", { name: props.nameOf(item) }));
                                 }}
                                 className="font-medium text-[var(--color-danger)] underline underline-offset-4"
                               >

@@ -9,13 +9,14 @@ import { MAX_ACCREDITATIONS, allAccreditations, codeKey, repeatedCodes, type Acc
 import { windowProblems } from "@/lib/institution/applicationWindow";
 import { PAYMENT_METHOD_DETAIL_FIELDS, PAYMENT_METHOD_TYPES, unusedDetailFields, validatePaymentMethodDetails, type PaymentMethodType } from "@/lib/institution/paymentMethods";
 import type { Executor } from "@/server/db/client";
-import { applicationDocuments, currencies, departments, faculties, feeConfigs, files, feePayments, institutionPaymentMethods, institutions, parameters, programs, tuitionPayments, uploadRequirements } from "@/server/db/schema";
+import { applicationDocuments, currencies, departments, faculties, feeConfigs, files, feePayments, institutionPaymentMethods, institutions, parameters, programs, tuitionPayments, uploadRequirements, users } from "@/server/db/schema";
 import { env } from "@/server/config/env";
 import { ConflictError, ValidationError } from "@/server/http/errors";
 import { getRequestContext } from "@/server/logging/context";
 import { quoteRate } from "@/server/modules/reference/conversion.service";
 import { requiredText, text } from "@/server/http/validate";
 import type { ResourceDef } from "@/server/modules/resource";
+import { dependentsOf, describeDependents } from "@/server/modules/dependents";
 
 type Row = Record<string, unknown>;
 import { assertBelongs, assertNoActiveChildren, assertParam, assertParamParent } from "@/server/modules/checks";
@@ -162,6 +163,22 @@ export const institutionResource: ResourceDef<z.ZodObject> = {
       const problems = windowProblems({ mode: next.applicationsMode as "OPEN" | "CLOSED" | "SCHEDULED", opensAt: iso(next.applicationsOpenAt), closesAt: iso(next.applicationsCloseAt) });
       if (problems.opensAt || problems.closesAt) throw new ValidationError({ ...(problems.opensAt && { applicationsOpenAt: problems.opensAt }), ...(problems.closesAt && { applicationsCloseAt: problems.closesAt }) });
     }
+  },
+  /**
+   * Only an institution nothing has happened in can be deleted (a test one, or one added by mistake): no
+   * applications, programs, payments or other records of its own. Its staff accounts go with it, provided none of
+   * them has a history of its own. Otherwise: deactivate it.
+   */
+  async remove(db, row) {
+    const id = String(row.id);
+    const inUse = await dependentsOf(db, institutions, id, { ignoreTables: ["users"] });
+    if (inUse.length) throw new ConflictError(`This institution already has records (${describeDependents(inUse)}), so it can't be deleted. Deactivate it instead.`);
+    const staff = await db.select({ id: users.id, email: users.email }).from(users).where(eq(users.institutionId, id));
+    for (const u of staff) {
+      const history = await dependentsOf(db, users, u.id, { alsoCount: ["applications"] });
+      if (history.length) throw new ConflictError(`The account ${u.email} has records (${describeDependents(history)}), so this institution can't be deleted. Deactivate it instead.`);
+    }
+    if (staff.length) await db.delete(users).where(eq(users.institutionId, id));
   },
 };
 

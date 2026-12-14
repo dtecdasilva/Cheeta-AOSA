@@ -35,7 +35,8 @@ export interface Collection<T extends { id: string }> {
   getAll(): T[];
   add(item: T): void;
   update(id: string, patch: Partial<T>): void;
-  remove(id: string): void;
+  /** API-backed collections answer whether the server allowed the delete (the record comes back on screen if not). */
+  remove(id: string): void | Promise<boolean>;
   reset(): void;
   /**
    * React hook — the reason the server refused the last change, until
@@ -263,7 +264,8 @@ export function createApiCollection<T extends { id: string }>(name: string, seed
   }
 
   /** Sends a change; undoes it on screen and records why if the server says no. */
-  async function send(method: "POST" | "PATCH" | "DELETE", url: string, body: Record<string, unknown> | null, undo: () => void, done?: (row: Record<string, unknown>) => void) {
+  async function send(method: "POST" | "PATCH" | "DELETE", url: string, body: Record<string, unknown> | null, undo: () => void, done?: (row: Record<string, unknown>) => void): Promise<boolean> {
+    let succeeded = false;
     try {
       const res = await fetch(url, { method, headers: { "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
       if (!res.ok) {
@@ -273,6 +275,7 @@ export function createApiCollection<T extends { id: string }>(name: string, seed
         undo();
       } else {
         error = null;
+        succeeded = true;
         if (done && res.status !== 204) done(((await res.json()) as { data: Record<string, unknown> }).data);
       }
     } catch {
@@ -280,6 +283,7 @@ export function createApiCollection<T extends { id: string }>(name: string, seed
       undo();
     }
     notify();
+    return succeeded;
   }
 
   function subscribe(listener: () => void) {
@@ -328,7 +332,7 @@ export function createApiCollection<T extends { id: string }>(name: string, seed
       const before = current();
       items = before.filter((i) => i.id !== id);
       notify();
-      void send("DELETE", itemUrl(id), null, () => {
+      return send("DELETE", itemUrl(id), null, () => {
         items = before;
       });
     },

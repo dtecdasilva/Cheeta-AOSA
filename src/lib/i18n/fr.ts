@@ -3974,4 +3974,5 @@ export const FR: Record<string, string> = {
  "The bank receipt or transfer slip. The institution can open it.": "Le reçu bancaire ou le bordereau de virement. L'établissement peut l'ouvrir.",
  "The file could not be uploaded. Check your connection and try again.": "Le fichier n'a pas pu être téléversé. Vérifiez votre connexion et réessayez.",
  "The proof could not be attached.": "La preuve n'a pas pu être jointe.",
+ "{name} deleted.": "{name} supprimé.",
 };
