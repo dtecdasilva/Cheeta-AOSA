@@ -68,7 +68,7 @@ export const users = pgTable(
     index("users_role_idx").on(t.role),
     index("users_institution_idx").on(t.institutionId),
     // Institution staff must belong to an institution.
-    check("users_institution_staff_check", sql`${t.role} in ('STUDENT', 'AOSA_ADMIN') or ${t.institutionId} is not null`),
+    check("users_institution_staff_check", sql`${t.role} in ('STUDENT', 'AOSA_ADMIN', 'AOSA_STAFF') or ${t.institutionId} is not null`),
     // ...and nobody else may. An applicant is never tied to one institution:
     // they reach institutions only through application_institutions.
     check("users_non_staff_no_institution_check", sql`${t.role} in ('INSTITUTION_ADMIN', 'INSTITUTION_ADMISSION_USER') or ${t.institutionId} is null`),

@@ -91,8 +91,9 @@ function activeHref(pathname: string): string | undefined {
   return ALL_HREFS.filter((href) => pathname === href || pathname.startsWith(href + "/")).sort((a, b) => b.length - a.length)[0];
 }
 
-export function AdminShell({ user, children }: { user: PublicUser; children: React.ReactNode }) {
+export function AdminShell({ user, allowedPaths = null, children }: { user: PublicUser; /** Cheeta staff: the pages their ticked tasks open. Null: all of them. */ allowedPaths?: string[] | null; children: React.ReactNode }) {
   const tr = useT();
+  const sections = allowedPaths ? NAV_SECTIONS.map((s) => ({ ...s, items: s.items.filter((i) => allowedPaths.some((p) => i.href === p || i.href.startsWith(p + "/"))) })).filter((s) => s.items.length) : NAV_SECTIONS;
   const [mobileOpen, setMobileOpen] = useState(false);
   const pathname = usePathname();
   const current = activeHref(pathname);
@@ -121,7 +122,7 @@ export function AdminShell({ user, children }: { user: PublicUser; children: Rea
         </div>
 
         <nav className="scrollbar-thin flex-1 space-y-0.5 overflow-y-auto px-3 pb-4">
-          {NAV_SECTIONS.map((section) => (
+          {sections.map((section) => (
             <div key={section.title ?? "main"} className={section.title ? "pt-4" : undefined}>
               {section.title && (
                 <p className="px-3 pb-1.5 text-[11px] font-semibold uppercase tracking-[0.08em] text-[var(--color-ink-faint)]">{tr(section.title)}</p>

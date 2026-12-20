@@ -1,14 +1,14 @@
 import "server-only";
-import { and, eq, ne, sql } from "drizzle-orm";
+import { and, eq, inArray, ne, sql } from "drizzle-orm";
 import { z } from "zod";
 import { ROLES, type Role } from "@/lib/auth/roles";
 import { generateTemporaryCode, hashPassword } from "@/lib/auth/password";
 import { createResetToken } from "@/lib/auth/session";
 import { getDb, type Executor } from "@/server/db/client";
-import { administratorProfiles, institutions, users } from "@/server/db/schema";
+import { administratorProfiles, institutions, userPermissions, users } from "@/server/db/schema";
 import { newId } from "@/server/db/ids";
 import { audit } from "@/server/audit/audit";
-import { clearUserPermissions } from "@/server/auth/access";
+import { clearUserPermissions, setUserPermissions } from "@/server/auth/access";
 import { ConflictError, NotFoundError, ValidationError } from "@/server/http/errors";
 import { requiredText } from "@/server/http/validate";
 import { deleteResource, type ResourceDef } from "@/server/modules/resource";
@@ -54,6 +54,13 @@ export const accountResource: ResourceDef<z.ZodObject> = {
     const history = await dependentsOf(db, users, id, { alsoCount: ["applications"] });
     if (history.length) throw new ConflictError(`This account already has records (${describeDependents(history)}), so it can't be deleted. Deactivate it instead.`);
   },
+  // Cheeta staff accounts list the tasks the main administrator ticked for them.
+  decorateList: async (db, rows) => {
+    const staff = rows.filter((r) => r.role === "AOSA_STAFF").map((r) => String(r.id));
+    if (!staff.length) return rows;
+    const grants = await db.select({ userId: userPermissions.userId, key: userPermissions.permissionKey }).from(userPermissions).where(inArray(userPermissions.userId, staff));
+    return rows.map((r) => (r.role === "AOSA_STAFF" ? { ...r, permissions: grants.filter((g) => g.userId === r.id).map((g) => g.key) } : r));
+  },
 };
 
 const roleEnum = z.enum(ROLES as [Role, ...Role[]]);
@@ -67,6 +74,8 @@ const inviteSchema = z
     role: roleEnum,
     institutionId: z.string().trim().nullish().transform((v) => v || undefined),
     mfaEnabled: z.boolean().default(false),
+    /** For a Cheeta staff account: the tasks it may do. */
+    permissions: z.array(z.string().max(60)).max(50).default([]),
   })
   .refine((v) => !isInstitutionRole(v.role) || !!v.institutionId, { path: ["institutionId"], message: "Choose the institution." });
 
@@ -77,6 +86,7 @@ const updateSchema = z.object({
   institutionId: z.string().trim().nullable().optional(),
   mfaEnabled: z.boolean().optional(),
   status: z.enum(["ACTIVE", "INACTIVE"]).optional(),
+  permissions: z.array(z.string().max(60)).max(50).optional(),
 });
 
 async function assertInstitution(id: string | null | undefined, db: Executor = getDb()) {
@@ -85,8 +95,8 @@ async function assertInstitution(id: string | null | undefined, db: Executor = g
   if (!row) throw new ValidationError({ institutionId: "Choose an institution from the list." });
 }
 
-export async function inviteAccount(input: unknown) {
-  const v = inviteSchema.parse(input);
+export async function inviteAccount(input: unknown, actorId: string | null = null) {
+  const { permissions: grants, ...v } = inviteSchema.parse(input);
   if (v.role === "STUDENT") throw new ValidationError({ role: "Applicants register themselves; invite staff accounts here." });
   await assertInstitution(v.institutionId);
   const temporaryCode = generateTemporaryCode();
@@ -109,15 +119,16 @@ export async function inviteAccount(input: unknown) {
       .returning();
     if (!inserted) throw new ConflictError("Another account already uses this email.", { field: "email" });
     if (v.role === "AOSA_ADMIN") await tx.insert(administratorProfiles).values({ userId: id });
+    if (v.role === "AOSA_STAFF") await setUserPermissions(tx, { id, role: v.role }, grants, actorId);
     await audit(tx, { action: "create", entityType: "account", entityId: id, institutionId: inserted.institutionId, before: null, after: present(inserted) });
     return inserted;
   });
   const delivery = await sendLoginCredentials({ id, email: v.email, fullName: v.fullName, mobileNumber: v.phone }, temporaryCode);
-  return { data: present(row), ...delivery };
+  return { data: { ...present(row), ...(row.role === "AOSA_STAFF" ? { permissions: grants } : {}) }, ...delivery };
 }
 
 export async function updateAccount(id: string, input: unknown, actorId: string) {
-  const patch = updateSchema.parse(input);
+  const { permissions: grants, ...patch } = updateSchema.parse(input);
   const db = getDb();
   return db.transaction(async (tx) => {
     const [existing] = await tx.select().from(users).where(eq(users.id, id)).limit(1);
@@ -161,8 +172,10 @@ export async function updateAccount(id: string, input: unknown, actorId: string)
       if (role === "AOSA_ADMIN") await tx.insert(administratorProfiles).values({ userId: id }).onConflictDoNothing();
       else await tx.delete(administratorProfiles).where(eq(administratorProfiles.userId, id));
     }
+    if (updated.role === "AOSA_STAFF" && (grants || role !== existing.role)) await setUserPermissions(tx, { id, role: updated.role }, grants ?? [], actorId);
     await audit(tx, { action: Object.keys(patch).length === 1 && patch.status ? "status" : "update", entityType: "account", entityId: id, institutionId: updated.institutionId, before: present(existing), after: present(updated) });
-    return present(updated);
+    const held = updated.role === "AOSA_STAFF" ? (await tx.select({ key: userPermissions.permissionKey }).from(userPermissions).where(eq(userPermissions.userId, id))).map((r) => r.key) : undefined;
+    return { ...present(updated), ...(held ? { permissions: held } : {}) };
   });
 }
 

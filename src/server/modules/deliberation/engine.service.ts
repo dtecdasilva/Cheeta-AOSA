@@ -115,6 +115,8 @@ const runSchema = z.object({
   /** A second criterion to separate applicants with the same ranking value, before date of submission. */
   thenBy: z.string().trim().max(200).optional(),
   notes: z.string().trim().max(1000).default(""),
+  /** The active rules to apply in this run. Omitted: every active rule. */
+  ruleIds: z.array(z.string().max(100)).max(500).optional(),
 });
 
 /** Runs the deliberation and records it as a new run. */
@@ -129,8 +131,10 @@ export async function runDeliberation(user: PublicUser, input: unknown) {
   const rankCriterion = v.rankBy ? criteria.get(v.rankBy) : undefined;
   if (v.rankBy && (!rankCriterion || (rankCriterion.kind !== "number" && rankCriterion.kind !== "grade"))) throw new ValidationError({ rankBy: "Rank by a score, a count, points or a grade from the list." });
 
-  // Every active rule, at its current version.
-  const ruleRows = await db.select().from(admissionRules).where(and(eq(admissionRules.institutionId, institutionId), eq(admissionRules.status, "ACTIVE")));
+  // The active rules chosen for this run (every active rule when none were chosen), each at its current version.
+  const activeRules = await db.select().from(admissionRules).where(and(eq(admissionRules.institutionId, institutionId), eq(admissionRules.status, "ACTIVE")));
+  if (v.ruleIds && v.ruleIds.some((id) => !activeRules.some((r) => r.id === id))) throw new ValidationError({ ruleIds: "Choose only your own active rules." });
+  const ruleRows = v.ruleIds ? activeRules.filter((r) => v.ruleIds!.includes(r.id)) : activeRules;
   const versions: RuleVersionRow[] = [];
   for (const r of ruleRows) {
     const [current] = await db.select().from(admissionRuleVersions).where(eq(admissionRuleVersions.ruleId, r.id)).orderBy(desc(admissionRuleVersions.version)).limit(1);

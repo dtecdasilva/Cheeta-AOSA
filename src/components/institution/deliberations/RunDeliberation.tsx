@@ -11,7 +11,7 @@ import { useT } from "@/lib/i18n/client";
 
 /**
  * Runs the deliberation over the Deliberation List with every active
- * admission rule (POST /api/institution/deliberation/runs). Where a program
+ * admission rule you leave ticked (POST /api/institution/deliberation/runs). Where a program
  * has fewer places than qualified applicants, they are ranked by the
  * criterion chosen here, then by date of submission. A run only proposes:
  * nothing is offered until it is published.
@@ -24,17 +24,19 @@ export default function RunDeliberation() {
   const [rankBy, setRankBy] = useState("");
   const [thenBy, setThenBy] = useState("");
   const [notes, setNotes] = useState("");
+  const [left, setLeft] = useState<Set<string>>(new Set()); // active rules unticked for this run
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const active = (rules ?? []).filter((r) => r.status === "ACTIVE");
+  const chosen = active.filter((r) => !left.has(r.id));
   const rankable = (options?.criteria ?? []).filter((c) => c.kind === "number" || c.kind === "grade");
 
   async function run() {
     setBusy(true);
     setError(null);
-    const r = await runDeliberation({ rankBy: rankBy || undefined, thenBy: rankBy && thenBy ? thenBy : undefined, notes: notes || undefined });
+    const r = await runDeliberation({ rankBy: rankBy || undefined, thenBy: rankBy && thenBy ? thenBy : undefined, notes: notes || undefined, ruleIds: chosen.map((r) => r.id) });
     setBusy(false);
     if (r.ok) router.push(`/institution/deliberations/${r.data.id}`);
     else {
@@ -46,7 +48,8 @@ export default function RunDeliberation() {
   return (
     <div className="space-y-4">
       <Card>
-        <p className="font-medium">{tr("Rules that will be applied")}</p>
+        <p className="font-medium">{tr("Rules to apply in this run")}</p>
+        {active.length > 1 && <p className="mt-1 text-xs text-[var(--color-ink-soft)]">{tr("Every active rule is ticked. Untick a rule to leave it out of this run only; it stays active. The run records which rules it used.")}</p>}
         {!rules && <p className="mt-2 text-sm text-[var(--color-ink-soft)]">{tr("Loading…")}</p>}
         {rules && active.length === 0 && (
           <p className="mt-2 text-sm text-[var(--color-ink-soft)]">
@@ -56,9 +59,13 @@ export default function RunDeliberation() {
             </Link>
           </p>
         )}
+        {active.length > 0 && chosen.length === 0 && <p className="mt-2 text-sm text-[var(--color-warning,#b45309)]">{tr("No rule is ticked: this run applies no rules.")}</p>}
         <ul className="mt-2 space-y-1 text-sm">
           {active.map((r) => (
-            <li key={r.id}>
+            <li key={r.id} className={left.has(r.id) ? "opacity-60" : ""}>
+              <label className="mr-2 inline-flex items-center gap-2">
+                <input type="checkbox" checked={!left.has(r.id)} onChange={(e) => setLeft((p) => { const n = new Set(p); if (e.target.checked) n.delete(r.id); else n.add(r.id); return n; })} aria-label={r.name} />
+              </label>
               <span className="font-medium">{r.name}</span> <span className="text-[var(--color-ink-soft)]">{tr("(version {version})", { version: r.current?.version ?? 1 })}</span>
               {r.current && <span className="text-[var(--color-ink-soft)]"> — {r.current.summary}</span>}
             </li>

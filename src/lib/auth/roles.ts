@@ -7,7 +7,8 @@ export type Role =
   | "STUDENT"
   | "INSTITUTION_ADMIN"
   | "INSTITUTION_ADMISSION_USER"
-  | "AOSA_ADMIN";
+  | "AOSA_ADMIN"
+  | "AOSA_STAFF";
 
 export type AccountStatus = "ACTIVE" | "INACTIVE";
 
@@ -16,6 +17,7 @@ export const ROLES: Role[] = [
   "INSTITUTION_ADMIN",
   "INSTITUTION_ADMISSION_USER",
   "AOSA_ADMIN",
+  "AOSA_STAFF",
 ];
 
 /**
@@ -37,6 +39,7 @@ export const ROLE_PORTAL: Record<Role, Portal> = {
   INSTITUTION_ADMIN: "INSTITUTION",
   INSTITUTION_ADMISSION_USER: "INSTITUTION",
   AOSA_ADMIN: "ADMIN",
+  AOSA_STAFF: "ADMIN",
 };
 
 /** Stored with each role, and shown wherever a role needs explaining. */
@@ -45,6 +48,7 @@ export const ROLE_DESCRIPTIONS: Record<Role, string> = {
   INSTITUTION_ADMIN: "Runs an institution's account: its structure, staff, fees and every admissions decision.",
   INSTITUTION_ADMISSION_USER: "Institution staff who handle applications, limited to the permissions granted to them.",
   AOSA_ADMIN: "Cheeta staff who run the platform: institutions, parameters, payments, accounts and reports.",
+  AOSA_STAFF: "Cheeta staff who can only do the tasks the main administrator has ticked for them.",
 };
 
 export const ROLE_LABELS: Record<Role, string> = {
@@ -52,6 +56,7 @@ export const ROLE_LABELS: Record<Role, string> = {
   INSTITUTION_ADMIN: "Institution Administrator",
   INSTITUTION_ADMISSION_USER: "Institution Admission User",
   AOSA_ADMIN: "Cheeta / AOSA Administrator",
+  AOSA_STAFF: "Cheeta Staff",
 };
 
 /** URL prefix each role is confined to. */
@@ -60,6 +65,7 @@ export const ROLE_PORTAL_PREFIX: Record<Role, string> = {
   INSTITUTION_ADMIN: "/institution",
   INSTITUTION_ADMISSION_USER: "/institution",
   AOSA_ADMIN: "/admin",
+  AOSA_STAFF: "/admin",
 };
 
 /** Where to send a role immediately after login. */
@@ -68,6 +74,7 @@ export const ROLE_HOME: Record<Role, string> = {
   INSTITUTION_ADMIN: "/institution/dashboard",
   INSTITUTION_ADMISSION_USER: "/institution/dashboard",
   AOSA_ADMIN: "/admin/dashboard",
+  AOSA_STAFF: "/admin/dashboard",
 };
 
 /** Protected URL prefixes and the roles allowed into each. Order matters:
@@ -76,7 +83,7 @@ export const ROLE_HOME: Record<Role, string> = {
 export const PROTECTED_PREFIXES: { prefix: string; roles: Role[] }[] = [
   { prefix: "/student", roles: ["STUDENT"] },
   { prefix: "/institution", roles: ["INSTITUTION_ADMIN", "INSTITUTION_ADMISSION_USER"] },
-  { prefix: "/admin", roles: ["AOSA_ADMIN"] },
+  { prefix: "/admin", roles: ["AOSA_ADMIN", "AOSA_STAFF"] },
 ];
 
 export function findProtectedRule(pathname: string) {

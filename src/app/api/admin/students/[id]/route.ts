@@ -1,6 +1,6 @@
-import { handler } from "@/server/http/handler";
+import { taskHandler } from "@/server/http/taskHandler";
 import { ok } from "@/server/http/respond";
 import { studentRecordForAdmin } from "@/server/modules/admin/adminData.service";
 
 /** One student's full record for Cheeta administration: demographics, section progress, institutions, fees. */
-export const GET = handler<{ id: string }>({ auth: ["AOSA_ADMIN"] }, async ({ params }) => ok({ data: await studentRecordForAdmin(params.id) }));
+export const GET = taskHandler<{ id: string }>("ADMIN_STUDENTS_APPS", async ({ params }) => ok({ data: await studentRecordForAdmin(params.id) }));

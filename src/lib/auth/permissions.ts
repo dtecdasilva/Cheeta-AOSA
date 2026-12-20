@@ -48,6 +48,10 @@ export const PERMISSION_CATALOGUE = [
   { key: "parameters", label: "Edit platform parameters and configuration", roles: ["AOSA_ADMIN"] },
   { key: "accounts", label: "Manage platform accounts", roles: ["AOSA_ADMIN"] },
   { key: "reports", label: "View platform-wide reports", roles: ["AOSA_ADMIN"] },
+
+  // Administration portal, granted to Cheeta staff one by one (Access Management's checkboxes)
+  { key: "ADMIN_FEE_PAYMENTS", label: "Approve application fee payments", roles: ["AOSA_ADMIN"], assignableTo: ["AOSA_STAFF"] },
+  { key: "ADMIN_STUDENTS_APPS", label: "Students and applications", roles: ["AOSA_ADMIN"], assignableTo: ["AOSA_STAFF"] },
 ] as const satisfies readonly PermissionDef[];
 
 export type PermissionKey = (typeof PERMISSION_CATALOGUE)[number]["key"];
@@ -62,4 +66,20 @@ const DEFS: readonly PermissionDef[] = PERMISSION_CATALOGUE;
 /** Whether `role` is one of the roles this permission can be granted to individually. */
 export function isAssignableTo(key: string, role: Role): boolean {
   return DEFS.some((p) => p.key === key && (p.assignableTo ?? []).includes(role));
+}
+
+/** What a Cheeta staff account may open in the administration portal, from the tasks ticked for it. The dashboard is always open. */
+const STAFF_PATHS: Record<string, string[]> = {
+  ADMIN_FEE_PAYMENTS: ["/admin/payments"],
+  ADMIN_STUDENTS_APPS: ["/admin/students", "/admin/applications"],
+};
+
+export function staffAllowedPaths(granted: Iterable<string>): string[] {
+  const out = ["/admin/dashboard"];
+  for (const k of granted) out.push(...(STAFF_PATHS[k] ?? []));
+  return out;
+}
+
+export function pathAllowed(pathname: string, allowed: readonly string[]): boolean {
+  return allowed.some((p) => pathname === p || pathname.startsWith(p + "/"));
 }

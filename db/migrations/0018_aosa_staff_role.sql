@@ -1,0 +1,2 @@
+ALTER TABLE "users" DROP CONSTRAINT "users_institution_staff_check";--> statement-breakpoint
+ALTER TABLE "users" ADD CONSTRAINT "users_institution_staff_check" CHECK ("users"."role" in ('STUDENT', 'AOSA_ADMIN', 'AOSA_STAFF') or "users"."institution_id" is not null);

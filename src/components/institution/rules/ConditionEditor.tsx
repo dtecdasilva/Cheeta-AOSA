@@ -1,7 +1,8 @@
 "use client";
 
+import { useState } from "react";
 import { Plus, Trash2 } from "lucide-react";
-import { CONDITION_LABELS, OPERATORS_FOR, type Condition, type ConditionType, type Criterion, type RuleScope } from "@/lib/admission/rules";
+import { CONDITION_LABELS, OPERATORS_FOR, type Condition, type ConditionType, type Criterion, type RuleScope, type ScopeSelection, collapseScope, expandScope } from "@/lib/admission/rules";
 import type { RuleOptions } from "@/lib/institution/rules";
 import { SelectInput, TextInput } from "@/components/Form";
 import { useT } from "@/lib/i18n/client";
@@ -221,37 +222,62 @@ export function ConditionEditor({
   );
 }
 
-/** Which programs a rule applies to: all of them, or the faculties, departments and programs ticked. */
+/**
+ * Which programs a rule applies to: every program, or a cascade. Tick faculties;
+ * their departments appear; tick departments to narrow a faculty to just those;
+ * their programs appear; tick programs to narrow a department to just those.
+ * Nothing ticked at a level means everything in the level above.
+ */
 export function ScopeEditor({ scope, onChange, options, error }: { scope: RuleScope; onChange: (s: RuleScope) => void; options: RuleOptions; error?: string }) {
   const tr = useT();
-  const some = scope.facultyIds.length + scope.departmentIds.length + scope.programIds.length > 0;
+  const [sel, setSel] = useState<ScopeSelection>(() => expandScope(scope, options));
+  const [restrict, setRestrict] = useState(() => scope.facultyIds.length + scope.departmentIds.length + scope.programIds.length > 0);
+  const apply = (next: ScopeSelection) => {
+    setSel(next);
+    onChange(collapseScope(next, options));
+  };
+  const deptOf = (id: string) => options.departments.find((d) => d.id === id);
+  const progOf = (id: string) => options.programs.find((p) => p.id === id);
+
+  const toggleFaculty = (ids: string[]) => {
+    const keepD = sel.departmentIds.filter((d) => ids.includes(deptOf(d)?.facultyId ?? ""));
+    const keepP = sel.programIds.filter((p) => keepD.includes(progOf(p)?.departmentId ?? ""));
+    apply({ facultyIds: ids, departmentIds: keepD, programIds: keepP });
+  };
+  const toggleDepartment = (ids: string[]) => apply({ ...sel, departmentIds: ids, programIds: sel.programIds.filter((p) => ids.includes(progOf(p)?.departmentId ?? "")) });
+
+  const departments = options.departments.filter((d) => sel.facultyIds.includes(d.facultyId));
+  const programs = options.programs.filter((p) => sel.departmentIds.includes(p.departmentId));
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap gap-4 text-sm">
         <label className="flex items-center gap-2">
-          <input type="radio" checked={!some} onChange={() => onChange({ facultyIds: [], departmentIds: [], programIds: [] })} />
+          <input type="radio" checked={!restrict} onChange={() => (setRestrict(false), setSel({ facultyIds: [], departmentIds: [], programIds: [] }), onChange({ facultyIds: [], departmentIds: [], programIds: [] }))} />
           {tr("Every program")}
         </label>
         <label className="flex items-center gap-2">
-          <input type="radio" checked={some} onChange={() => !some && options.faculties[0] && onChange({ ...scope, facultyIds: [options.faculties[0].id] })} />
-          {tr("Only the programs in these faculties, departments or programs")}
+          <input type="radio" checked={restrict} onChange={() => !restrict && (setRestrict(true), options.faculties[0] && apply({ facultyIds: [options.faculties[0].id], departmentIds: [], programIds: [] }))} />
+          {tr("Only some programs")}
         </label>
       </div>
-      {some && (
-        <div className="grid gap-3 sm:grid-cols-3">
-          <div>
-            <span className="mb-1 block text-xs text-[var(--color-ink-soft)]">{tr("Faculties")}</span>
-            <Checks items={options.faculties.map((f) => ({ value: f.id, label: f.name }))} selected={scope.facultyIds} onChange={(v) => onChange({ ...scope, facultyIds: v })} />
+      {restrict && (
+        <>
+          <p className="text-xs text-[var(--color-ink-soft)]">{tr("Tick faculties first. Their departments then appear: tick some to cover only those departments, or none to cover the whole faculty. Their programs then appear the same way.")}</p>
+          <div className="grid gap-3 sm:grid-cols-3">
+            <div>
+              <span className="mb-1 block text-xs text-[var(--color-ink-soft)]">{tr("Faculties")}</span>
+              <Checks items={options.faculties.map((f) => ({ value: f.id, label: f.name }))} selected={sel.facultyIds} onChange={toggleFaculty} />
+            </div>
+            <div>
+              <span className="mb-1 block text-xs text-[var(--color-ink-soft)]">{tr("Departments (of the ticked faculties)")}</span>
+              {sel.facultyIds.length === 0 ? <p className="rounded-lg border border-dashed border-[var(--color-line)] px-3 py-2 text-xs text-[var(--color-ink-soft)]">{tr("Tick a faculty first.")}</p> : <Checks items={departments.map((d) => ({ value: d.id, label: d.name }))} selected={sel.departmentIds} onChange={toggleDepartment} />}
+            </div>
+            <div>
+              <span className="mb-1 block text-xs text-[var(--color-ink-soft)]">{tr("Programs (of the ticked departments)")}</span>
+              {sel.departmentIds.length === 0 ? <p className="rounded-lg border border-dashed border-[var(--color-line)] px-3 py-2 text-xs text-[var(--color-ink-soft)]">{tr("Tick a department to choose its programs.")}</p> : <Checks items={programs.map((p) => ({ value: p.id, label: p.name }))} selected={sel.programIds} onChange={(v) => apply({ ...sel, programIds: v })} />}
+            </div>
           </div>
-          <div>
-            <span className="mb-1 block text-xs text-[var(--color-ink-soft)]">{tr("Departments")}</span>
-            <Checks items={options.departments.map((d) => ({ value: d.id, label: d.name }))} selected={scope.departmentIds} onChange={(v) => onChange({ ...scope, departmentIds: v })} />
-          </div>
-          <div>
-            <span className="mb-1 block text-xs text-[var(--color-ink-soft)]">{tr("Programs")}</span>
-            <Checks items={options.programs.map((p) => ({ value: p.id, label: p.name }))} selected={scope.programIds} onChange={(v) => onChange({ ...scope, programIds: v })} />
-          </div>
-        </div>
+        </>
       )}
       {error && <p className="text-xs text-[var(--color-danger)]">{tr(error)}</p>}
     </div>

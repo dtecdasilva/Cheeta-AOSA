@@ -17,6 +17,7 @@ const roleOptions = ROLES.map((r) => ({ value: r, label: ROLE_LABELS[r] }));
 const isInstitutionRole = (r: Role) => r === "INSTITUTION_ADMIN" || r === "INSTITUTION_ADMISSION_USER";
 const ROLE_TONE: Record<Role, "info" | "amber" | "success" | "neutral"> = {
   AOSA_ADMIN: "amber",
+  AOSA_STAFF: "amber",
   INSTITUTION_ADMIN: "info",
   INSTITUTION_ADMISSION_USER: "info",
   STUDENT: "neutral",
@@ -51,6 +52,7 @@ export function AccessManager() {
       stats={(items) => [
         { label: tr("Accounts"), value: items.length },
         { label: tr("AOSA administrators"), value: items.filter((a) => a.role === "AOSA_ADMIN").length },
+        { label: tr("Cheeta staff"), value: items.filter((a) => a.role === "AOSA_STAFF").length },
         { label: tr("Institution users"), value: items.filter((a) => isInstitutionRole(a.role)).length },
         { label: tr("Admins without 2-step"), value: items.filter((a) => a.role !== "STUDENT" && a.status === "ACTIVE" && !a.mfa).length, detail: tr("Active staff accounts") },
       ]}
@@ -63,6 +65,8 @@ export function AccessManager() {
         institutionId: "",
         status: "ACTIVE",
         mfa: false,
+        taskFeePayments: false,
+        taskStudentsApps: false,
         lastSignInAt: "",
         createdAt: "",
         updatedAt: "",
@@ -73,6 +77,8 @@ export function AccessManager() {
         { key: "phone", label: tr("Mobile number"), kind: "text", placeholder: tr("+237 6XX XXX XXX") },
         { key: "role", label: tr("Role"), kind: "select", required: true, options: roleOptions, resets: ["institutionId"] },
         { key: "institutionId", label: tr("Institution"), kind: "select", required: true, options: institutionOptions, showIf: (a) => isInstitutionRole(a.role) },
+        { key: "taskFeePayments", label: tr("Tasks this staff member may do"), kind: "checkbox", checkboxLabel: tr("Approve application fee payments"), showIf: (a) => a.role === "AOSA_STAFF", hint: tr("Cheeta staff can only open the pages for the tasks ticked here. Everything else stays with administrators.") },
+        { key: "taskStudentsApps", label: "", kind: "checkbox", checkboxLabel: tr("Students and applications (register, view, track)"), showIf: (a) => a.role === "AOSA_STAFF" },
         { key: "mfa", label: tr("Two-step sign-in"), kind: "checkbox", checkboxLabel: tr("Require a one-time code at sign-in"), showIf: (a) => a.role !== "STUDENT" },
       ]}
       validate={(a, all, editingId) => ({

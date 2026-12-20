@@ -9,4 +9,4 @@ export const GET = handler({ auth: ["AOSA_ADMIN"] }, async ({ req }) => {
   const r = await listResource(accountResource, req, {});
   return paged(r.data, r.meta);
 });
-export const POST = handler({ auth: ["AOSA_ADMIN"] }, async ({ req }) => created(await inviteAccount(await readJson(req))));
+export const POST = handler({ auth: ["AOSA_ADMIN"] }, async ({ req, user }) => created(await inviteAccount(await readJson(req), user.id)));

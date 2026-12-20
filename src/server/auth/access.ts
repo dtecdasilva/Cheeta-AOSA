@@ -73,6 +73,12 @@ export async function hasPermission(db: Executor, user: Account, permission: Per
   return !!direct;
 }
 
+/** A Cheeta administrator may do anything; Cheeta staff only the task ticked for them. */
+export async function assertAdminTask(db: Executor, user: Account, permission: PermissionKey) {
+  if (user.role === "AOSA_ADMIN") return;
+  await assertPermission(db, user, permission, "This task isn't ticked for your account. Ask the main administrator.");
+}
+
 export async function assertPermission(db: Executor, user: Account, permission: PermissionKey, message = "Your account doesn't have permission for this.") {
   if (!(await hasPermission(db, user, permission))) throw new ForbiddenError(message);
 }

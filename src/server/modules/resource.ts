@@ -71,6 +71,8 @@ export interface ResourceDef<TCreate extends z.ZodObject> {
   derive?: (db: Executor, next: Row, existing: Row | null) => Promise<Row>;
   /** Shapes a row for the response (drop secrets, add derived fields). */
   present?: (row: Row) => Row;
+  /** Adds what other tables hold (an account's granted tasks) to a page of rows, after `present`. */
+  decorateList?: (db: Executor, rows: Row[]) => Promise<Row[]>;
   /** Always applied when reading: rows it excludes don't exist as far as this resource is concerned. */
   where?: SQL;
   /**
@@ -133,7 +135,8 @@ export async function listResource(def: ResourceDef<z.ZodObject>, req: NextReque
       .offset((query.page - 1) * query.pageSize),
     db.select({ total: count() }).from(def.table).where(where),
   ]);
-  return { data: rows.map((r) => (def.present ? def.present(r) : r)), meta: { page: query.page, pageSize: query.pageSize, total } };
+  const shown = rows.map((r) => (def.present ? def.present(r) : r));
+  return { data: def.decorateList ? await def.decorateList(db, shown) : shown, meta: { page: query.page, pageSize: query.pageSize, total } };
 }
 
 async function findScoped(db: Executor, def: ResourceDef<z.ZodObject>, id: string, scope: Scope): Promise<Row> {

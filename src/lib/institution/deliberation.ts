@@ -126,7 +126,7 @@ function useLoad<T>(url: string) {
 
 export const useRuns = () => useLoad<RunSummary[]>(BASE);
 export const useRun = (id: string) => useLoad<RunDetail>(`${BASE}/${encodeURIComponent(id)}`);
-export const runDeliberation = (body: { rankBy?: string; thenBy?: string; notes?: string }) => call<RunDetail>("POST", BASE, body);
+export const runDeliberation = (body: { rankBy?: string; thenBy?: string; notes?: string; ruleIds?: string[] }) => call<RunDetail>("POST", BASE, body);
 export const publishRun = (id: string) => call<RunDetail>("POST", `${BASE}/${encodeURIComponent(id)}/publish`);
 export const reportUrl = (id: string) => `${BASE}/${encodeURIComponent(id)}/report`;
 

@@ -19,6 +19,9 @@ export interface PlatformAccount {
   status: AccountStatus;
   /** Admin accounts must use a second factor. */
   mfa: boolean;
+  /** Cheeta staff only: the tasks the main administrator ticked for the account. */
+  taskFeePayments: boolean;
+  taskStudentsApps: boolean;
   lastSignInAt: string;
   createdAt: string;
   updatedAt: string;
@@ -61,6 +64,8 @@ export const SAMPLE_ACCOUNTS: PlatformAccount[] = SEEDS.map(([id, fullName, emai
     institutionId,
     status,
     mfa,
+    taskFeePayments: false,
+    taskStudentsApps: false,
     lastSignInAt,
     createdAt: `${created}T09:00:00.000Z`,
     updatedAt: `${created}T09:00:00.000Z`,
@@ -83,6 +88,8 @@ export const accountStore = createApiCollection<PlatformAccount>("accounts", () 
     institutionId: String(r.institutionId ?? ""),
     status: (r.status === "INACTIVE" ? "INACTIVE" : "ACTIVE") as AccountStatus,
     mfa: r.mfaEnabled === true,
+    taskFeePayments: Array.isArray(r.permissions) && r.permissions.includes("ADMIN_FEE_PAYMENTS"),
+    taskStudentsApps: Array.isArray(r.permissions) && r.permissions.includes("ADMIN_STUDENTS_APPS"),
     lastSignInAt: String(r.lastSignInAt ?? ""),
     createdAt: String(r.createdAt ?? ""),
     updatedAt: String(r.updatedAt ?? ""),
@@ -96,6 +103,10 @@ export const accountStore = createApiCollection<PlatformAccount>("accounts", () 
     if (a.institutionId !== undefined) out.institutionId = a.institutionId || null;
     if (a.mfa !== undefined) out.mfaEnabled = a.mfa;
     if (a.status !== undefined) out.status = a.status;
+    // The tasks go with the whole form, never with a status switch.
+    if (a.role === "AOSA_STAFF" && (a.taskFeePayments !== undefined || a.taskStudentsApps !== undefined)) {
+      out.permissions = [...(a.taskFeePayments ? ["ADMIN_FEE_PAYMENTS"] : []), ...(a.taskStudentsApps ? ["ADMIN_STUDENTS_APPS"] : [])];
+    }
     return out;
   },
 });

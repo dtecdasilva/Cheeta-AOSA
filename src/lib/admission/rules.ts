@@ -207,6 +207,63 @@ function isGap(key: string, facts: Facts): boolean {
   return !key.startsWith("exam:") || facts[`exam:${key.split(":")[1]}:passes`] === undefined;
 }
 
+/** The institution's structure, as the rule editor knows it. */
+export interface ScopeStructure {
+  departments: { id: string; facultyId: string }[];
+  programs: { id: string; facultyId: string; departmentId: string }[];
+}
+
+/** What is ticked in the cascade (faculty, then its departments, then their programs). Every ticked department's faculty is ticked, and every ticked program's department. */
+export interface ScopeSelection {
+  facultyIds: string[];
+  departmentIds: string[];
+  programIds: string[];
+}
+
+/**
+ * A stored scope (a union: a program is covered if its faculty, department or
+ * program is listed) as the cascade shows it. Ticks that add nothing under the
+ * union (a department inside a ticked faculty) are dropped first, so an old
+ * rule keeps its meaning; then every ancestor of what remains is ticked so its
+ * lists are visible.
+ */
+export function expandScope(scope: RuleScope, st: ScopeStructure): ScopeSelection {
+  const F = new Set(scope.facultyIds);
+  const dept = new Map(st.departments.map((d) => [d.id, d]));
+  const prog = new Map(st.programs.map((p) => [p.id, p]));
+  const D = new Set(scope.departmentIds.filter((id) => !F.has(dept.get(id)?.facultyId ?? "")));
+  const P = new Set(scope.programIds.filter((id) => !F.has(prog.get(id)?.facultyId ?? "") && !scope.departmentIds.includes(prog.get(id)?.departmentId ?? "")));
+  for (const id of P) {
+    const p = prog.get(id);
+    if (p) (D.add(p.departmentId), F.add(p.facultyId));
+  }
+  for (const id of D) {
+    const d = dept.get(id);
+    if (d) F.add(d.facultyId);
+  }
+  // A department that is ticked only to reach its programs narrows its faculty; a faculty with ticked departments is narrowed.
+  return { facultyIds: [...F], departmentIds: [...D], programIds: [...P] };
+}
+
+/**
+ * The cascade as a stored scope: the most specific ticks win. A faculty with
+ * ticked departments covers only those, a department with ticked programs only
+ * those; otherwise the faculty or department covers everything in it.
+ */
+export function collapseScope(sel: ScopeSelection, st: ScopeStructure): RuleScope {
+  const dept = new Map(st.departments.map((d) => [d.id, d]));
+  const prog = new Map(st.programs.map((p) => [p.id, p]));
+  const D = sel.departmentIds.filter((id) => sel.facultyIds.includes(dept.get(id)?.facultyId ?? ""));
+  const P = sel.programIds.filter((id) => D.includes(prog.get(id)?.departmentId ?? ""));
+  const facultiesNarrowed = new Set(D.map((id) => dept.get(id)!.facultyId));
+  const departmentsNarrowed = new Set(P.map((id) => prog.get(id)!.departmentId));
+  return {
+    facultyIds: sel.facultyIds.filter((id) => !facultiesNarrowed.has(id)),
+    departmentIds: D.filter((id) => !departmentsNarrowed.has(id)),
+    programIds: P,
+  };
+}
+
 export function inScope(scope: RuleScope, program: ProgramFacts): boolean {
   const any = scope.facultyIds.length + scope.departmentIds.length + scope.programIds.length > 0;
   return !any || scope.facultyIds.includes(program.facultyId) || scope.departmentIds.includes(program.departmentId) || scope.programIds.includes(program.programId);

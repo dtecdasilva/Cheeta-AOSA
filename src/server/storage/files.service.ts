@@ -190,6 +190,13 @@ const isInstitutionStaff = (user: PublicUser) => user.role === "INSTITUTION_ADMI
  */
 export async function fileAccess(db: Executor, user: PublicUser, file: StoredFile): Promise<FileAccess | null> {
   if (user.role === "AOSA_ADMIN") return "administration";
+  // Cheeta staff open only the files that belong to a task ticked for them: payment receipts for fee payments,
+  // applicants' own documents and photos for students and applications.
+  if (user.role === "AOSA_STAFF") {
+    if (file.purpose === "payment-receipt") return (await hasPermission(db, user, "ADMIN_FEE_PAYMENTS")) ? "administration" : null;
+    if (file.purpose === "application-document" || file.purpose === "applicant-photo" || file.purpose === "disability-media") return (await hasPermission(db, user, "ADMIN_STUDENTS_APPS")) ? "administration" : null;
+    return null;
+  }
 
   if (file.purpose === "application-document") {
     const [doc] = await db

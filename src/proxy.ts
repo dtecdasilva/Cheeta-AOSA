@@ -47,7 +47,10 @@ export async function proxy(request: NextRequest) {
   // Its pages show "Coming soon" at the same address, so the menu keeps its place.
   if (disabled === "page") return NextResponse.rewrite(new URL(COMING_SOON_PATH, request.url));
 
-  return NextResponse.next();
+  // Pages learn their own address (a layout can't see it) to keep Cheeta staff to the tasks ticked for them.
+  const headers = new Headers(request.headers);
+  headers.set("x-pathname", pathname);
+  return NextResponse.next({ request: { headers } });
 }
 
 export const config = {

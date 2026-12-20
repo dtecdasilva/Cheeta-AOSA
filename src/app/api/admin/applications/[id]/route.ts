@@ -1,5 +1,5 @@
-import { handler } from "@/server/http/handler";
+import { taskHandler } from "@/server/http/taskHandler";
 import { ok } from "@/server/http/respond";
 import { getApplicationForAdmin } from "@/server/modules/applications/admin.service";
 
-export const GET = handler<{ id: string }>({ auth: ["AOSA_ADMIN"] }, async ({ params, user }) => ok({ data: await getApplicationForAdmin(user, params.id) }));
+export const GET = taskHandler<{ id: string }>("ADMIN_STUDENTS_APPS", async ({ params, user }) => ok({ data: await getApplicationForAdmin(user, params.id) }));
