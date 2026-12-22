@@ -3,7 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { runDeliberation } from "@/lib/institution/deliberation";
+import { runDeliberation, useRuns } from "@/lib/institution/deliberation";
 import { useRuleOptions, useRules } from "@/lib/institution/rules";
 import { Card, RowAction } from "@/components/ui";
 import { Field, FormError, SelectInput, TextArea, PrimaryButton } from "@/components/Form";
@@ -16,11 +16,17 @@ import { useT } from "@/lib/i18n/client";
  * criterion chosen here, then by date of submission. A run only proposes:
  * nothing is offered until it is published.
  */
-export default function RunDeliberation() {
+export default function RunDeliberation({ fromId }: { fromId?: string }) {
   const tr = useT();
   const router = useRouter();
   const { data: rules } = useRules();
   const { data: options } = useRuleOptions();
+  const { data: runs } = useRuns();
+  const [from, setFrom] = useState(fromId ?? "");
+  const [includeNew, setIncludeNew] = useState(false);
+  const [shortlist, setShortlist] = useState(false);
+  const startable = (runs ?? []).filter((r) => r.status !== "PUBLISHED");
+  const fromRun = startable.find((r) => r.id === from);
   const [rankBy, setRankBy] = useState("");
   const [thenBy, setThenBy] = useState("");
   const [notes, setNotes] = useState("");
@@ -36,7 +42,7 @@ export default function RunDeliberation() {
   async function run() {
     setBusy(true);
     setError(null);
-    const r = await runDeliberation({ rankBy: rankBy || undefined, thenBy: rankBy && thenBy ? thenBy : undefined, notes: notes || undefined, ruleIds: chosen.map((r) => r.id) });
+    const r = await runDeliberation({ rankBy: rankBy || undefined, thenBy: rankBy && thenBy ? thenBy : undefined, notes: notes || undefined, ruleIds: chosen.map((r) => r.id), fromRunId: from || undefined, includeNew: from ? includeNew : undefined, shortlist: shortlist || undefined });
     setBusy(false);
     if (r.ok) router.push(`/institution/deliberations/${r.data.id}`);
     else {
@@ -47,6 +53,37 @@ export default function RunDeliberation() {
 
   return (
     <div className="space-y-4">
+      <Card>
+        <p className="font-medium">{tr("Who is deliberated")}</p>
+        <p className="mt-1 text-xs text-[var(--color-ink-soft)]">{tr("Narrow the list in steps: run with one set of rules, then continue from that run with more rules, until you are ready to admit. Only a final run can be published.")}</p>
+        <Field label={tr("Start from")}>
+          <SelectInput value={from} onChange={(e) => { setFrom(e.target.value); if (!e.target.value) setIncludeNew(false); }}>
+            <option value="">{tr("Everyone on the Deliberation List")}</option>
+            {startable.map((r) => (
+              <option key={r.id} value={r.id}>
+                {tr("Run {id}: the {count} who passed, and those held for review", { id: r.runNumber, count: r.summary.admitted.total })}
+              </option>
+            ))}
+          </SelectInput>
+        </Field>
+        {from && (
+          <label className="mt-2 flex items-start gap-2 text-sm">
+            <input type="checkbox" checked={includeNew} onChange={(e) => setIncludeNew(e.target.checked)} className="mt-1" />
+            <span>
+              {tr("Also include a new batch: applicants on the list who weren't in run {id}", { id: fromRun?.runNumber ?? "" })}
+              <span className="block text-xs text-[var(--color-ink-soft)]">{tr("Tick every rule the new applicants must meet. Those carried over are tested again by the rules you tick, and everyone competes for the program's places together.")}</span>
+            </span>
+          </label>
+        )}
+        <label className="mt-3 flex items-start gap-2 text-sm">
+          <input type="checkbox" checked={shortlist} onChange={(e) => setShortlist(e.target.checked)} className="mt-1" />
+          <span>
+            {tr("This is a shortlist step, not the final run")}
+            <span className="block text-xs text-[var(--color-ink-soft)]">{tr("Places are not limited and the run can't be published. Leave it unticked for the final run, which fits applicants to each program's places and can be published.")}</span>
+          </span>
+        </label>
+      </Card>
+
       <Card>
         <p className="font-medium">{tr("Rules to apply in this run")}</p>
         {active.length > 1 && <p className="mt-1 text-xs text-[var(--color-ink-soft)]">{tr("Every active rule is ticked. Untick a rule to leave it out of this run only; it stays active. The run records which rules it used.")}</p>}
@@ -113,7 +150,7 @@ export default function RunDeliberation() {
 
       {confirming && (
         <Card>
-          <div className="text-sm">{tr("Run the deliberation now? Every applicant on the Deliberation List is assessed. Nothing is offered until you publish the run.")}</div>
+          <div className="text-sm">{from ? tr("Run the deliberation now? The applicants carried over from run {id} are assessed. Nothing is offered until you publish a final run.", { id: fromRun?.runNumber ?? "" }) : tr("Run the deliberation now? Every applicant on the Deliberation List is assessed. Nothing is offered until you publish the run.")}</div>
           <div className="mt-3 flex items-center gap-3">
             <PrimaryButton onClick={run} disabled={busy}>
               {busy ? tr("Running…") : tr("Confirm and run")}

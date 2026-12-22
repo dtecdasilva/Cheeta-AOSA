@@ -117,6 +117,12 @@ const runSchema = z.object({
   notes: z.string().trim().max(1000).default(""),
   /** The active rules to apply in this run. Omitted: every active rule. */
   ruleIds: z.array(z.string().max(100)).max(500).optional(),
+  /** Start from the applicants an earlier run admitted or held for review, instead of the whole list. */
+  fromRunId: z.string().max(100).optional(),
+  /** With fromRunId: also take applicants who weren't in that run at all (a new batch). */
+  includeNew: z.boolean().default(false),
+  /** A shortlist run narrows the pool without limiting by places; it can't be published. */
+  shortlist: z.boolean().default(false),
 });
 
 /** Runs the deliberation and records it as a new run. */
@@ -165,7 +171,9 @@ export async function runDeliberation(user: PublicUser, input: unknown) {
     .where(and(eq(deliberationRuns.institutionId, institutionId), eq(deliberationRuns.status, "PUBLISHED"), eq(deliberationResults.outcome, "ACCEPTED"), isNotNull(deliberationResults.externalApplicantId)))
     .groupBy(deliberationResults.programId);
   const taken = (programId: string) => Number(offered.find((o) => o.programId === programId)?.n ?? 0) + Number(importedOffered.find((o) => o.programId === programId)?.n ?? 0);
-  const capacity = new Map(progRows.map((p) => [p.id, Math.max(0, p.availableSpaces - taken(p.id))]));
+  const realCapacity = new Map(progRows.map((p) => [p.id, Math.max(0, p.availableSpaces - taken(p.id))]));
+  // A shortlist run isn't limited by places: it only narrows the pool for the next run.
+  const capacity = v.shortlist ? new Map(progRows.map((p) => [p.id, 1_000_000])) : realCapacity;
   const remaining = new Map(capacity);
 
   // The Deliberation List: the platform's acknowledged applications and the imported applicants, each with the facts the rules test.
@@ -176,7 +184,7 @@ export async function runDeliberation(user: PublicUser, input: unknown) {
     .where(and(eq(applicationInstitutions.institutionId, institutionId), eq(applicationInstitutions.status, "I_ACKNOWLEDGED")));
   const imported = await db.select().from(externalApplicants).where(and(eq(externalApplicants.institutionId, institutionId), eq(externalApplicants.status, "LISTED")));
   const importedUnpaid = imported.filter((e) => !e.feeVerified);
-  const importedListed = imported.filter((e) => e.feeVerified);
+  let importedListed = imported.filter((e) => e.feeVerified);
   if (!onList.length && !importedListed.length) throw new ConflictError(importedUnpaid.length ? `Nothing to deliberate: the ${importedUnpaid.length} imported applicant${importedUnpaid.length === 1 ? " is" : "s are"} waiting for application-fee verification.` : "The deliberation list is empty: acknowledge applications or import a list first.");
   // Applicants still waiting for examination results are held out of the run, not failed: they can be deliberated once the results are in.
   const waitingRows = onList.length
@@ -188,7 +196,25 @@ export async function runDeliberation(user: PublicUser, input: unknown) {
     : [];
   const waiting = new Set(waitingRows.map((w) => w.userId));
   const held = onList.filter((r) => waiting.has(r.applicantId));
-  const listed = onList.filter((r) => !waiting.has(r.applicantId));
+  let listed = onList.filter((r) => !waiting.has(r.applicantId));
+  // A staged run starts from an earlier run's applicants (and, for a new batch, anyone that run didn't see).
+  let fromRun: typeof deliberationRuns.$inferSelect | undefined;
+  let pool = { survivors: 0, newBatch: 0 };
+  if (v.includeNew && !v.fromRunId) throw new ValidationError({ includeNew: "Choose the run to continue from first." });
+  if (v.fromRunId) {
+    [fromRun] = await db.select().from(deliberationRuns).where(and(eq(deliberationRuns.id, v.fromRunId), eq(deliberationRuns.institutionId, institutionId))).limit(1);
+    if (!fromRun) throw new ValidationError({ fromRunId: "Choose one of your own runs." });
+    if (fromRun.status === "PUBLISHED") throw new ValidationError({ fromRunId: "That run has been published; its applicants have been offered places. Continue from a run that wasn't." });
+    const prior = await db.select({ app: deliberationResults.applicationInstitutionId, ext: deliberationResults.externalApplicantId, outcome: deliberationResults.outcome }).from(deliberationResults).where(eq(deliberationResults.deliberationRunId, fromRun.id));
+    const seen = new Set(prior.map((r) => (r.app ?? r.ext)!));
+    const keepers = new Set(prior.filter((r) => r.outcome !== "UNSUCCESSFUL").map((r) => (r.app ?? r.ext)!));
+    const keep = (id: string) => keepers.has(id) || (v.includeNew && !seen.has(id));
+    listed = listed.filter((r) => keep(r.id));
+    importedListed = importedListed.filter((e) => keep(e.id));
+    const all = [...listed.map((r) => r.id), ...importedListed.map((e) => e.id)];
+    pool = { survivors: all.filter((id) => keepers.has(id)).length, newBatch: all.filter((id) => !seen.has(id)).length };
+    if (!all.length) throw new ConflictError(v.includeNew ? `Nobody is left to deliberate: run ${fromRun.runNumber} has no applicants still in, and there is no new batch.` : `Nobody is left to deliberate from run ${fromRun.runNumber}.`);
+  }
   if (!listed.length && !importedListed.length) throw new ConflictError(`Every application on the list is waiting for examination results (${held.length}). They can be deliberated once the results are in.`);
   const tieCriterion = v.thenBy ? criteria.get(v.thenBy) : undefined;
   if (v.thenBy && (!tieCriterion || (tieCriterion.kind !== "number" && tieCriterion.kind !== "grade"))) throw new ValidationError({ thenBy: "Break ties by a score, a count, points or a grade from the list." });
@@ -263,7 +289,7 @@ export async function runDeliberation(user: PublicUser, input: unknown) {
       const program = progRows.find((p) => p.id === choice.programId);
       const checks = [
         { label: "Program open", pass: program?.status === "ACTIVE", detail: program?.status === "ACTIVE" ? "Accepting students" : "The program is no longer offered" },
-        { label: "Places", pass: (capacity.get(choice.programId) ?? 0) > 0, detail: `${capacity.get(choice.programId) ?? 0} place${capacity.get(choice.programId) === 1 ? "" : "s"} this run` },
+        { label: "Places", pass: (capacity.get(choice.programId) ?? 0) > 0, detail: v.shortlist ? "Places aren't limited in a shortlist run" : `${capacity.get(choice.programId) ?? 0} place${capacity.get(choice.programId) === 1 ? "" : "s"} this run` },
       ];
       const pf = programOf(choice);
       const rules = programRules.filter((rv) => inScope(rv.scope, pf)).map((rv) => ruleOutcome(rv, a.facts, pf));
@@ -313,7 +339,9 @@ export async function runDeliberation(user: PublicUser, input: unknown) {
       ...st.choices.filter((c) => c.review).flatMap((c) => c.rules.filter((r) => !r.pass && needsEvidence(r.outcome)).map((r) => `choice ${c.rank} ${c.program}, ${r.rule}: evidence missing`)),
     ];
     const note = placed
-      ? `Admitted to ${nameOf(placed.programId)} (choice ${placed.rank}).`
+      ? v.shortlist
+        ? `Shortlisted for ${nameOf(placed.programId)} (choice ${placed.rank}).`
+        : `Admitted to ${nameOf(placed.programId)} (choice ${placed.rank}).`
       : inReview
       ? `Needs review: ${missingLines.join("; ") || "evidence is missing"}. Not admitted or refused until it is supplied.`
       : !st.general.pass
@@ -345,10 +373,10 @@ export async function runDeliberation(user: PublicUser, input: unknown) {
       .sort((x, y) => (x.reason!.position ?? 0) - (y.reason!.position ?? 0))
       .map((x) => ({ id: x.a.id, position: x.reason!.position, rank: x.reason!.rank }));
   const programReport = progRows
-    .filter((p) => capacity.get(p.id) || results.some((r) => r.programId === p.id) || [...state.values()].some((s) => s.choices.some((c) => c.programId === p.id)))
+    .filter((p) => realCapacity.get(p.id) || results.some((r) => r.programId === p.id) || [...state.values()].some((s) => s.choices.some((c) => c.programId === p.id)))
     .map((p) => {
       const metRequirements = [...state.values()].filter((s) => s.choices.some((c) => c.programId === p.id && c.requirementsMet)).length;
-      const places = capacity.get(p.id) ?? 0;
+      const places = realCapacity.get(p.id) ?? 0;
       return {
         programId: p.id,
         program: p.name,
@@ -376,6 +404,7 @@ export async function runDeliberation(user: PublicUser, input: unknown) {
     unsuccessful: results.filter((r) => r.outcome === "UNSUCCESSFUL").length,
     review: results.filter((r) => r.outcome === "REVIEW").length,
     overrides: [] as { applicationId: string; outcome: string; by: string; at: string; reason: string }[],
+    stage: { shortlist: v.shortlist, fromRun: fromRun?.runNumber ?? null, includeNew: v.includeNew, pool },
     rankBy: v.rankBy ? { key: v.rankBy, label: rankCriterion!.label } : null,
     thenBy: v.thenBy ? { key: v.thenBy, label: tieCriterion!.label } : null,
     rules: versions.map((x) => ({ ruleId: x.ruleId, rule: x.ruleName, version: x.version, kind: isGeneral(x) ? "GENERAL" : "PROGRAM" })),
@@ -391,6 +420,9 @@ export async function runDeliberation(user: PublicUser, input: unknown) {
       status: "COMPLETED",
       notes: v.notes,
       rankBy: v.rankBy ?? null,
+      shortlist: v.shortlist,
+      fromRunId: fromRun?.id ?? null,
+      includeNew: v.includeNew,
       results: { accepted: results.filter((r) => r.outcome === "ACCEPTED").map(idOf), unsuccessful: results.filter((r) => r.outcome === "UNSUCCESSFUL").map(idOf), review: results.filter((r) => r.outcome === "REVIEW").map(idOf), firstChoice: ids(1), secondChoice: ids(2), thirdChoice: ids(3) },
       summary,
       runBy: user.id,
@@ -441,6 +473,8 @@ export async function getRun(user: PublicUser, id: string) {
     db.select({ id: deliberationRuns.id }).from(deliberationRuns).where(and(eq(deliberationRuns.institutionId, run.institutionId), eq(deliberationRuns.runNumber, run.runNumber + 1))).limit(1),
     run.runBy ? db.select({ name: users.fullName }).from(users).where(eq(users.id, run.runBy)).limit(1) : Promise.resolve([]),
   ]);
+  const [from] = run.fromRunId ? await db.select({ n: deliberationRuns.runNumber }).from(deliberationRuns).where(eq(deliberationRuns.id, run.fromRunId)).limit(1) : [];
+  const fromRunNumber = from?.n ?? null;
   return {
     id: run.id,
     runNumber: run.runNumber,
@@ -451,8 +485,11 @@ export async function getRun(user: PublicUser, id: string) {
     createdAt: run.createdAt,
     publishedAt: run.publishedAt,
     latest: !newer,
-    canPublish: run.status === "COMPLETED" && !newer,
-    canOverride: run.status === "COMPLETED" && !newer && user.role === "INSTITUTION_ADMIN",
+    shortlist: run.shortlist,
+    fromRunNumber,
+    includeNew: run.includeNew,
+    canPublish: run.status === "COMPLETED" && !newer && !run.shortlist,
+    canOverride: run.status === "COMPLETED" && !newer && !run.shortlist && user.role === "INSTITUTION_ADMIN",
     report: run.summary,
     results: rows.map(({ r, ...x }) => ({
       id: r.id,
@@ -525,6 +562,7 @@ export async function publishRun(user: PublicUser, id: string) {
     const [run] = await tx.select().from(deliberationRuns).where(and(eq(deliberationRuns.id, id), eq(deliberationRuns.institutionId, institutionId))).limit(1);
     if (!run) throw new NotFoundError("Deliberation run");
     if (run.status === "PUBLISHED") throw new ConflictError("This run has already been published.");
+    if (run.shortlist) throw new ConflictError("A shortlist run can't be published. Continue from it with a final run, then publish that.");
     const [newer] = await tx.select({ id: deliberationRuns.id }).from(deliberationRuns).where(and(eq(deliberationRuns.institutionId, institutionId), eq(deliberationRuns.runNumber, run.runNumber + 1))).limit(1);
     if (newer) throw new ConflictError("A newer run has been made since. Publish the latest run.");
     const admitted = await tx.select().from(deliberationResults).where(and(eq(deliberationResults.deliberationRunId, run.id), eq(deliberationResults.outcome, "ACCEPTED")));

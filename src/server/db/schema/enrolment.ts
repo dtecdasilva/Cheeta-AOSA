@@ -86,6 +86,14 @@ export const deliberationRuns = pgTable(
     notes: text("notes").notNull().default(""),
     /** The criterion applicants were ranked by when places were short (a criterion key), or null for date of submission. */
     rankBy: text("rank_by"),
+    /**
+     * Staged deliberation. A shortlist run narrows the pool without limiting by places and can't be published.
+     * from_run_id: the earlier run whose admitted/review applicants this run starts from (null: the whole list).
+     * include_new: also take applicants who weren't in that run at all (a new batch).
+     */
+    shortlist: boolean("shortlist").notNull().default(false),
+    fromRunId: text("from_run_id"),
+    includeNew: boolean("include_new").notNull().default(false),
     /** Application-institution ids per outcome. */
     results: jsonb("results")
       .$type<{ accepted: string[]; unsuccessful: string[]; review?: string[]; firstChoice: string[]; secondChoice: string[]; thirdChoice: string[] }>()

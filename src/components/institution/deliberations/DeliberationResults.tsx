@@ -157,7 +157,7 @@ export default function DeliberationResults({ id }: { id: string }) {
   }
 
   const shown = run.results.filter((r) => filter === "ALL" || r.outcome === filter);
-  const outcomeLabel = (o: RunResult["outcome"]) => (o === "ACCEPTED" ? tr("Admitted") : o === "REVIEW" ? tr("Needs review") : tr("Not admitted"));
+  const outcomeLabel = (o: RunResult["outcome"]) => (o === "ACCEPTED" ? (run.shortlist ? tr("Shortlisted") : tr("Admitted")) : o === "REVIEW" ? tr("Needs review") : tr("Not admitted"));
   const alerts = rep.programs.filter((p) => p.oversubscribed);
 
   return (
@@ -167,6 +167,7 @@ export default function DeliberationResults({ id }: { id: string }) {
           <div>
             <div className="flex items-center gap-2">
               <span className="font-medium">{tr("Run {id}", { id: run.runNumber })}</span>
+              {run.shortlist && <Pill tone="neutral">{tr("Shortlist")}</Pill>}
               {run.status === "PUBLISHED" ? <Pill tone="success">{tr("Published")}</Pill> : run.latest ? <Pill tone="warning">{tr("Not published")}</Pill> : <Pill tone="muted">{tr("Superseded")}</Pill>}
             </div>
             <div className="text-sm text-[var(--color-ink-soft)]">
@@ -180,6 +181,12 @@ export default function DeliberationResults({ id }: { id: string }) {
                 {rep.thenBy ? ` · ${tr("then by {criterion}", { criterion: tr(rep.thenBy.label) })}` : ""}
               </div>
             )}
+            {run.fromRunNumber !== null && (
+              <div className="text-xs text-[var(--color-ink-soft)]">
+                {tr("Continued from run {id}", { id: run.fromRunNumber })}
+                {rep.stage ? ` · ${tr("{survivors} carried over, {newBatch} new", { survivors: rep.stage.pool.survivors, newBatch: rep.stage.pool.newBatch })}` : ""}
+              </div>
+            )}
             {run.notes && <div className="mt-1 text-xs text-[var(--color-ink-soft)]">{run.notes}</div>}
           </div>
           <div className="flex flex-wrap items-center gap-3 text-sm">
@@ -190,6 +197,11 @@ export default function DeliberationResults({ id }: { id: string }) {
               <a href={ADMISSION_LIST_EXPORT_URL + "?format=csv"} className="underline">
                 {tr("Export Admission List")}
               </a>
+            )}
+            {run.status !== "PUBLISHED" && run.latest && (
+              <Link href={`/institution/deliberations/run?from=${encodeURIComponent(run.id)}`} className="underline">
+                {tr("Continue from this run")}
+              </Link>
             )}
             {run.canPublish && !confirm && <PrimaryButton onClick={() => setConfirm(true)}>{tr("Publish and make offers")}</PrimaryButton>}
             {run.status === "PUBLISHED" && run.latest && (
@@ -212,6 +224,7 @@ export default function DeliberationResults({ id }: { id: string }) {
             </div>
           </div>
         )}
+        {run.shortlist && <p className="mt-3 text-xs text-[var(--color-ink-soft)]">{tr("This is a shortlist run: nobody is offered a place from it. Use \"Continue from this run\" to apply more rules or add a new batch, and finish with a final run, which is the one you publish.")}</p>}
         {!run.latest && run.status !== "PUBLISHED" && <p className="mt-3 text-xs text-[var(--color-ink-soft)]">{tr("A newer run has been made since. Only the latest run can be published.")}</p>}
         {actionError && <div className="mt-3"><FormError>{actionError}</FormError></div>}
         {notice && <p role="status" className="mt-3 text-sm text-[var(--color-success-strong)]">{notice}</p>}
@@ -221,7 +234,7 @@ export default function DeliberationResults({ id }: { id: string }) {
         {[
           [tr("On the list"), rep.listed],
           [tr("Met the general conditions"), rep.passedGeneral],
-          [tr("Admitted"), rep.admitted.total],
+          [run.shortlist ? tr("Shortlisted") : tr("Admitted"), rep.admitted.total],
           [tr("First / second / third choice"), `${rep.admitted.firstChoice} / ${rep.admitted.secondChoice} / ${rep.admitted.thirdChoice}`],
           [tr("Not admitted"), rep.unsuccessful],
           ...(rep.review ? [[tr("Needs review"), rep.review]] : []),

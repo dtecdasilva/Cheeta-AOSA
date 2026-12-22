@@ -39,6 +39,8 @@ export default function DeliberationsList() {
               <div>
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="font-medium">{tr("Run {id}", { id: r.runNumber })}</span>
+                  {r.summary.stage?.shortlist && <Pill tone="neutral">{tr("Shortlist")}</Pill>}
+                  {r.summary.stage?.fromRun != null && <span className="text-xs text-[var(--color-ink-soft)]">{tr("Continued from run {id}", { id: r.summary.stage.fromRun })}</span>}
                   {r.status === "PUBLISHED" ? <Pill tone="success">{tr("Published")}</Pill> : r.latest ? <Pill tone="warning">{tr("Not published")}</Pill> : <Pill tone="muted">{tr("Superseded")}</Pill>}
                 </div>
                 <div className="text-sm text-[var(--color-ink-soft)]">{formatDateTime(r.createdAt)}</div>

@@ -21,6 +21,8 @@ export interface RunReport {
   /** Applicants held for review: evidence is missing, so they are neither admitted nor refused. */
   review?: number;
   imported?: number;
+  /** Staged runs: a shortlist run is not limited by places and can't be published; fromRun is the run number it continued from. */
+  stage?: { shortlist: boolean; fromRun: number | null; includeNew: boolean; pool: { survivors: number; newBatch: number } };
   unpaidImported?: number;
   rules: { ruleId: string; rule: string; version: number; kind: "GENERAL" | "PROGRAM" }[];
   programs: { programId: string; program: string; faculty: string; department: string; places: number; admitted: number; byChoice: number[]; applied: number; metRequirements: number; oversubscribed?: boolean; shortBy?: number; waitingList?: { id: string; position: number | null; rank: number }[] }[];
@@ -90,6 +92,9 @@ export interface RunDetail {
   createdAt: string;
   publishedAt: string | null;
   latest: boolean;
+  shortlist: boolean;
+  fromRunNumber: number | null;
+  includeNew: boolean;
   canPublish: boolean;
   canOverride?: boolean;
   report: RunReport;
@@ -126,7 +131,7 @@ function useLoad<T>(url: string) {
 
 export const useRuns = () => useLoad<RunSummary[]>(BASE);
 export const useRun = (id: string) => useLoad<RunDetail>(`${BASE}/${encodeURIComponent(id)}`);
-export const runDeliberation = (body: { rankBy?: string; thenBy?: string; notes?: string; ruleIds?: string[] }) => call<RunDetail>("POST", BASE, body);
+export const runDeliberation = (body: { rankBy?: string; thenBy?: string; notes?: string; ruleIds?: string[]; fromRunId?: string; includeNew?: boolean; shortlist?: boolean }) => call<RunDetail>("POST", BASE, body);
 export const publishRun = (id: string) => call<RunDetail>("POST", `${BASE}/${encodeURIComponent(id)}/publish`);
 export const reportUrl = (id: string) => `${BASE}/${encodeURIComponent(id)}/report`;
 
