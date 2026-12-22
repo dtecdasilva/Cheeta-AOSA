@@ -4069,7 +4069,7 @@ export const FR: Record<string, string> = {
  "Continued from run {id}": "Suite de l'exécution {id}",
  "{survivors} carried over, {newBatch} new": "{survivors} reportés, {newBatch} nouveaux",
  "Continue from this run": "Continuer à partir de cette exécution",
- "This is a shortlist run: nobody is offered a place from it. Use "Continue from this run" to apply more rules or add a new batch, and finish with a final run, which is the one you publish.": "Ceci est une exécution de présélection : personne n'y reçoit de place. Utilisez « Continuer à partir de cette exécution » pour appliquer d'autres règles ou ajouter un nouveau lot, et terminez par une exécution finale, qui est celle que vous publiez.",
+ "This is a shortlist run: nobody is offered a place from it. Use \"Continue from this run\" to apply more rules or add a new batch, and finish with a final run, which is the one you publish.": "Ceci est une exécution de présélection : personne n'y reçoit de place. Utilisez « Continuer à partir de cette exécution » pour appliquer d'autres règles ou ajouter un nouveau lot, et terminez par une exécution finale, qui est celle que vous publiez.",
  "Who is deliberated": "Qui est délibéré",
  "Narrow the list in steps: run with one set of rules, then continue from that run with more rules, until you are ready to admit. Only a final run can be published.": "Réduisez la liste par étapes : exécutez avec un ensemble de règles, puis continuez à partir de cette exécution avec d'autres règles, jusqu'à être prêt à admettre. Seule une exécution finale peut être publiée.",
  "Start from": "Partir de",
