@@ -100,6 +100,9 @@ async function earnings(db: Executor, institutionId: string) {
       reference: applicationInstitutions.reference,
       student: users.fullName,
       amount: feePayments.applicationFee,
+      applicationInstitutionId: applicationInstitutions.id,
+      paymentVerification: applicationInstitutions.paymentVerification,
+      paymentVerificationNote: applicationInstitutions.paymentVerificationNote,
     })
     .from(feePayments)
     .innerJoin(applicationInstitutions, eq(applicationInstitutions.id, feePayments.applicationInstitutionId))
@@ -126,7 +129,11 @@ async function earnings(db: Executor, institutionId: string) {
     ...fees.map((f) => ({ ...f, kind: "Application fee" as const })),
     ...tuition.map((t) => ({ ...t, kind: "Tuition" as const })),
   ]
-    .map((r) => ({ id: r.id, kind: r.kind, itemKind: (r.kind === "Tuition" ? "TUITION" : "FEE") as ItemKind, at: r.at?.toISOString() ?? null, bankCode: r.bankCode ?? "", reference: r.reference, student: r.student, amount: r.amount }))
+    .map((r) => ({
+      // Application fees only: the institution confirms each one under Pay-ins.
+      applicationInstitutionId: "applicationInstitutionId" in r ? r.applicationInstitutionId : null,
+      confirmation: "paymentVerification" in r ? { status: r.paymentVerification, note: r.paymentVerificationNote } : null,
+      id: r.id, kind: r.kind, itemKind: (r.kind === "Tuition" ? "TUITION" : "FEE") as ItemKind, at: r.at?.toISOString() ?? null, bankCode: r.bankCode ?? "", reference: r.reference, student: r.student, amount: r.amount }))
     .sort((a, b) => (b.at ?? "").localeCompare(a.at ?? ""));
   // Which payout, if any, already lists each payment.
   const live = all.length

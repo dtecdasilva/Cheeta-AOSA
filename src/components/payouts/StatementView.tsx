@@ -5,15 +5,17 @@ import { useCallback, useEffect, useState } from "react";
 import { PageHeading } from "@/components/ui";
 import { PrimaryButton, SecondaryButton } from "@/components/Form";
 import { FormError } from "@/components/Form";
-import { money, PayoutStatement, type PayoutRow, type Statement } from "@/components/payouts/PayoutStatement";
+import { money, PayoutStatement, type PayInFocus, type PayoutRow, type Statement } from "@/components/payouts/PayoutStatement";
 import { useT } from "@/lib/i18n/client";
+import { PayInConfirmation } from "@/components/payouts/PayInConfirmation";
+import { ToneBadge } from "@/components/admin/ui";
 import { useConfirm } from "@/components/ConfirmProvider";
 
 /**
  * Loads one institution's payout statement from `url` and shows it. Cheeta
  * administration passes `admin` to get a back link and the cancel button.
  */
-export function StatementView({ url, admin = false }: { url: string; admin?: boolean }) {
+export function StatementView({ url, admin = false, focus }: { url: string; admin?: boolean; focus?: PayInFocus }) {
   const tr = useT();
   const { confirm, askReason } = useConfirm();
   const [s, setS] = useState<Statement | null>(null);
@@ -45,6 +47,8 @@ export function StatementView({ url, admin = false }: { url: string; admin?: boo
   const keyOf = (e: Statement["earned"][number]) => `${e.itemKind}:${e.id}`;
   const open = s?.earned.filter((e) => !e.payoutId) ?? [];
   const pickedTotal = open.filter((e) => picked.has(keyOf(e))).reduce((t, e) => t + e.amount, 0);
+
+  const selected = focus ? s?.earned.find((e) => e.itemKind === "FEE" && e.applicationInstitutionId === focus.applicationId) : undefined;
 
   async function tie() {
     if (!tying) return;
@@ -121,7 +125,23 @@ export function StatementView({ url, admin = false }: { url: string; admin?: boo
           </div>
         </section>
       )}
-      {!s ? !error && <p className="text-sm text-[var(--color-ink-soft)]">{tr("Loading…")}</p> : <PayoutStatement admin={admin} s={s} onCancel={admin ? (p) => void cancel(p) : undefined} onAllocate={admin ? (p) => { setTying(p); setPicked(new Set()); setTieError(null); } : undefined} onProofChanged={admin ? load : undefined} />}
+      {selected && (
+        <section aria-labelledby="selected-pay-in" className="rounded-xl border-2 border-[var(--color-brand)] bg-[var(--color-surface)] p-4 sm:p-5">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h2 id="selected-pay-in" className="text-base font-semibold text-[var(--color-ink)]">{tr("Selected payment")}</h2>
+              <p className="mt-1 text-sm text-[var(--color-ink)]">{selected.student} · {money(selected.amount)}</p>
+              <p className="mt-0.5 text-xs text-[var(--color-ink-soft)]">{tr("Payment reference")}: <span className="font-mono">{focus!.reference || "—"}</span></p>
+              <p className="mt-0.5 text-xs text-[var(--color-ink-soft)]">{tr("Cheeta Code")}: <span className="font-mono">{selected.bankCode}</span></p>
+            </div>
+            {!selected.payoutId && <ToneBadge tone="info">{tr("Waiting for Cheeta")}</ToneBadge>}
+          </div>
+          <div className="mt-3">
+            <PayInConfirmation e={selected} onDone={load} />
+          </div>
+        </section>
+      )}
+      {!s ? !error && <p className="text-sm text-[var(--color-ink-soft)]">{tr("Loading…")}</p> : <PayoutStatement admin={admin} s={s} focus={focus} onConfirmed={admin ? undefined : load} onCancel={admin ? (p) => void cancel(p) : undefined} onAllocate={admin ? (p) => { setTying(p); setPicked(new Set()); setTieError(null); } : undefined} onProofChanged={admin ? load : undefined} />}
     </div>
   );
 }

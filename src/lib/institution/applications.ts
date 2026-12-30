@@ -112,6 +112,8 @@ export interface ReviewApplication {
     applicationFee: number;
     currency: string;
     reference: string;
+    /** Cheeta's reference for the pay-in that sent this fee; null until it is sent. */
+    cheetaReference: string | null;
     paidAt: string;
     paidFrom: string;
     account: { label: string; provider: string; accountNumber: string } | null;

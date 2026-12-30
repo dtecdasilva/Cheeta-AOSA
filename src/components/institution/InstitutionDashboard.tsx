@@ -17,7 +17,7 @@ export default async function InstitutionDashboard({ user }: { user: PublicUser 
     { label: tr("Applications received"), value: c.total, href: "/institution/applications" },
     { label: tr("Awaiting review"), value: c.awaitingReview, href: "/institution/applications?status=SUBMITTED" },
     { label: tr("Fee not yet approved by AOSA"), value: c.awaitingPayment, href: "/institution/payments" },
-    { label: tr("Payments to confirm"), value: c.paymentToCheck, href: "/institution/payments" },
+    { label: tr("Payments to confirm"), value: c.paymentToCheck, href: "/institution/payouts" },
     { label: tr("Documents to verify"), value: c.uploadsToVerify, href: "/institution/applications?status=SUBMITTED" },
     { label: tr("Acknowledged (deliberation list)"), value: c.acknowledged, href: "/institution/applications/acknowledged" },
     { label: tr("Rejected"), value: c.rejected, href: "/institution/applications/rejected" },

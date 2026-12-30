@@ -7,10 +7,11 @@ import { BASE_CURRENCY } from "@/lib/admin/reference";
 import { ADMIN_STATUS_LABELS, ALL_STATUSES } from "@/lib/admin/status";
 import type { PermissionKey } from "@/lib/auth/permissions";
 import type { PublicUser } from "@/lib/auth/users";
+import { uploadReadiness, nameWithSide } from "@/lib/institution/uploadRequirements";
 import { maskAccountName, normalizeBankCode } from "@/lib/payments/privacy";
 import type { ApplicationStatus } from "@/lib/types";
 import { getDb, type Executor } from "@/server/db/client";
-import { institutionPayoutItems, applicationComments, applicationDocuments, applicationInstitutions, applications, applicationStatusEvents, demographicProfiles, educationRecords, examinationRecords, examinationResults, examinationSittings, feePayments, parameters, programChoices, programs, users } from "@/server/db/schema";
+import { institutionPayoutItems, institutionPayouts, applicationComments, applicationDocuments, applicationInstitutions, applications, applicationStatusEvents, demographicProfiles, educationRecords, examinationRecords, examinationResults, examinationSittings, feePayments, parameters, programChoices, programs, users } from "@/server/db/schema";
 import { newId } from "@/server/db/ids";
 import { audit } from "@/server/audit/audit";
 import { hasPermission } from "@/server/auth/access";
@@ -250,8 +251,15 @@ function acknowledgeBlocker(app: LoadedApplication): string | null {
   // The institution must also confirm it has received the payment from Cheeta (before or after the applicant submits).
   if (app.paymentVerification === "NOT_RECEIVED") return "You reported this payment as not received. Once Cheeta AOSA has sorted it out, confirm that you have received it.";
   if (app.paymentVerification !== "VERIFIED") return "Confirm that you have received this applicant's payment from Cheeta AOSA first.";
-  const unreviewed = app.requirements.filter((r) => r.required && !app.documents.some((d) => d.requirementId === r.id && d.reviewStatus === "APPROVED"));
-  if (unreviewed.length) return `Verify the uploads first. Not yet approved: ${unreviewed.map((r) => r.name).join(", ")}.`;
+  // Every required document must be there (one of a group of alternatives is enough)...
+  const { missing } = uploadReadiness(app.requirements, app.documents);
+  if (missing.length) return `Verify the uploads first. Not yet uploaded: ${missing.join(", ")}.`;
+  // ...and every upload must be approved, optional ones included. A rejected one has to be sent again and approved.
+  const active = new Set(app.requirements.map((r) => r.id));
+  const open = app.documents.filter((d) => d.requirementId && active.has(d.requirementId) && d.reviewStatus !== "APPROVED");
+  const names = (status: "PENDING" | "REJECTED") => open.filter((d) => d.reviewStatus === status).map((d) => nameWithSide(d.requirementName, d.side)).join(", ");
+  if (names("REJECTED")) return `Rejected uploads must be sent again by the applicant and approved: ${names("REJECTED")}.`;
+  if (names("PENDING")) return `Verify the uploads first. Not yet approved: ${names("PENDING")}.`;
   return null;
 }
 
@@ -352,6 +360,8 @@ export async function getForInstitution(user: PublicUser, id: string) {
       applicationFee: approved.applicationFee,
       currency: approved.currency,
       reference: approved.reference,
+      // The reference of the pay-in in which Cheeta sent this fee to the institution; null until it has.
+      cheetaReference: await payInReference(db, approved.id),
       paidAt: approved.paidAt,
       paidFrom: approved.paidFrom,
       account: approved.paymentAccount ? { label: approved.paymentAccount.label, provider: approved.paymentAccount.provider, accountNumber: approved.paymentAccount.accountNumber } : null,
@@ -391,7 +401,7 @@ export async function getForInstitution(user: PublicUser, id: string) {
     ),
     documents,
     // Required documents the applicant hasn't uploaded (after submission there should be none, unless the institution added one since).
-    missingDocuments: submitted ? app.requirements.filter((r) => r.required && !app.documents.some((d) => d.requirementId === r.id)).map((r) => r.name) : [],
+    missingDocuments: submitted ? uploadReadiness(app.requirements, app.documents).missing : [],
     comments: app.comments.map((c) => ({ id: c.id, body: c.body, visibleToApplicant: c.visibleToApplicant, by: c.authorName, at: c.createdAt })),
     abilities,
     // What can be done now, and if not, why not. The server checks the same again when it is attempted.
@@ -502,6 +512,17 @@ async function sentToInstitution(db: Executor, paymentIds: string[]): Promise<Se
     .from(institutionPayoutItems)
     .where(and(eq(institutionPayoutItems.kind, "FEE"), eq(institutionPayoutItems.active, true), inArray(institutionPayoutItems.paymentId, paymentIds)));
   return new Set(rows.map((r) => r.id));
+}
+
+/** The reference Cheeta recorded on the live payout that lists this application fee. */
+async function payInReference(db: Executor, paymentId: string): Promise<string | null> {
+  const [row] = await db
+    .select({ reference: institutionPayouts.reference })
+    .from(institutionPayoutItems)
+    .innerJoin(institutionPayouts, eq(institutionPayouts.id, institutionPayoutItems.payoutId))
+    .where(and(eq(institutionPayoutItems.kind, "FEE"), eq(institutionPayoutItems.active, true), eq(institutionPayoutItems.paymentId, paymentId), isNull(institutionPayouts.cancelledAt)))
+    .limit(1);
+  return row?.reference ?? null;
 }
 
 const NOT_SENT = "Cheeta AOSA hasn't recorded paying this application fee to your institution yet. You can confirm it once the payout is made.";

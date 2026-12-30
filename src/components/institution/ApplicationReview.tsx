@@ -2,6 +2,7 @@
 
 import { DisabilityMediaGrid } from "@/components/demographic/DisabilityMedia";
 import { useState } from "react";
+import Link from "next/link";
 import { CheckCircle2, FileText, Lock, XCircle } from "lucide-react";
 import { Card, CardHeader, DescriptionList, EmptyState } from "@/components/ui";
 import { Field, FormError, PrimaryButton, SecondaryButton, SelectInput, TextArea } from "@/components/Form";
@@ -15,6 +16,7 @@ import { useT } from "@/lib/i18n/client";
 import { useConfirm } from "@/components/ConfirmProvider";
 import { SIDE_LABELS } from "@/lib/institution/uploadRequirements";
 import { confirmationText, confirmationTone } from "@/lib/payments/confirmation";
+import { buttonClass } from "@/lib/ui/button";
 
 /** A document's name for the reviewer: "National ID card (back)" for one side of a two-sided requirement. */
 const docLabel = (d: { requirementName: string; side: "FRONT" | "BACK" | null }, tr: ReturnType<typeof useT>) => (d.side ? `${tr(d.requirementName)} (${tr(SIDE_LABELS[d.side]).toLowerCase()})` : tr(d.requirementName));
@@ -107,7 +109,7 @@ export default function ApplicationReview({ id }: { id: string }) {
       {app.submitted && app.actions && <DecisionPanel app={app} reasons={reasons} onAcknowledge={(note) => run(review.acknowledge(note), tr("Application acknowledged. The applicant has been told and is on your deliberation list."))} onReject={(reasonId, note) => run(review.reject(reasonId, note), tr("Application rejected. The applicant has been told why."))} />}
 
       <div className="grid gap-6 lg:grid-cols-2">
-        {app.payment && <PaymentPanel app={app} onVerify={(decision, note) => run(review.verifyPayment(decision, note), decision === "verify" ? tr("Payment confirmed. It can now be counted towards acknowledging this application.") : tr("Reported to Cheeta AOSA as not received. You can't acknowledge this application until it is sorted out."))} />}
+        {app.payment && <PaymentPanel app={app} />}
         <Card padded={false}>
           <CardHeader title={tr("Study choices")} />
           {app.choices?.length ? (
@@ -307,39 +309,24 @@ function CancelDecisionPanel({ app, onCancel }: { app: ReviewApplication; onCanc
 // Payment
 // ---------------------------------------------------------------------------
 
-function PaymentPanel({ app, onVerify }: { app: ReviewApplication; onVerify: (decision: "verify" | "not_received", note?: string) => Promise<ActionOutcome> }) {
+function PaymentPanel({ app }: { app: ReviewApplication }) {
   const tr = useT();
-  const { confirm: ask } = useConfirm();
   const money = useMoneyFormat();
   const p = app.payment!;
   const v = p.verification;
   const may = app.actions?.verifyPayment;
-  const [reporting, setReporting] = useState(false);
-  const [note, setNote] = useState("");
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-
-  async function act(decision: "verify" | "not_received") {
-    if (decision === "not_received" && !note.trim()) return setError(tr("Say what is wrong with the payment."));
-    if (!(await ask({ message: decision === "verify" ? tr("Confirm that you received this application fee from Cheeta AOSA?") : tr("Report this payment as not received? Cheeta AOSA is told."), confirmLabel: decision === "verify" ? "Confirm received" : "Report not received", tone: decision === "verify" ? "primary" : "danger" }))) return;
-    setBusy(true);
-    setError(null);
-    const r = await onVerify(decision, decision === "not_received" ? note.trim() : undefined);
-    setBusy(false);
-    if (r.ok) {
-      setReporting(false);
-      setNote("");
-    } else setError(tr(r.error));
-  }
+  // Pay-ins opens on this transaction, with Cheeta's reference in the search field.
+  const payInHref = `/institution/payouts?${new URLSearchParams({ ref: p.cheetaReference ?? "", application: app.id })}`;
+  const decided = app.status === "I_ACKNOWLEDGED" || app.status === "I_REJECTED";
 
   return (
     <Card padded={false}>
-      <CardHeader title={tr("Application fee")} description={tr("Paid to Cheeta AOSA and approved by Cheeta administration. Cheeta pays your institution this fee under Pay-ins; confirm below once you have received it.")} />
+      <CardHeader title={tr("Application fee")} description={tr("Paid to Cheeta AOSA and approved by Cheeta administration. Cheeta pays your institution this fee under Pay-ins; check and confirm it under Pay-ins.")} />
       <DescriptionList
         items={[
-          { label: tr("Bank code"), value: <span className="font-mono">{p.bankCode}</span> },
+          { label: tr("Cheeta Code"), value: <span className="font-mono">{p.bankCode}</span> },
           { label: tr("Your application fee"), value: money(p.applicationFee, p.currency) },
-          { label: tr("Payment reference"), value: <span className="font-mono">{p.reference}</span> },
+          { label: tr("Payment reference"), value: p.cheetaReference ? <span className="font-mono">{p.cheetaReference}</span> : <span className="text-[var(--color-ink-soft)]">{tr("Not sent by Cheeta yet")}</span> },
           { label: tr("Paid on"), value: formatDate(p.paidAt) },
           { label: tr("Status"), value: <ToneBadge tone="success">{tr("Approved by Cheeta")}</ToneBadge> },
           {
@@ -358,44 +345,12 @@ function PaymentPanel({ app, onVerify }: { app: ReviewApplication; onVerify: (de
           },
         ]}
       />
-      {v.status !== "VERIFIED" && <p className="border-t border-[var(--color-line)] px-5 py-3 text-sm text-[var(--color-ink-soft)]">{tr("You can't acknowledge this application until you have confirmed that you received this payment from Cheeta AOSA. It can be done before or after the applicant submits.")}</p>}
+      {!decided && (v.status !== "VERIFIED" || !app.submitted) && <p className="border-t border-[var(--color-line)] px-5 py-3 text-sm text-[var(--color-ink-soft)]">{tr("To Acknowledge this application, two things must happen: (1) Confirm you have received the application fee from Cheeta AOSA, and (2) the student must Submit the Application.")}</p>}
       {may?.allowed ? (
         <div className="border-t border-[var(--color-line)] px-5 py-4">
-          {reporting ? (
-            <div className="space-y-3">
-              <Field label={tr("What is wrong?")} required error={error ?? undefined}>
-                <TextArea rows={3} value={note} maxLength={500} onChange={(e) => setNote(e.target.value)} placeholder={tr("e.g. The amount has not reached our account.")} />
-              </Field>
-              <div className="flex flex-wrap gap-2">
-                <PrimaryButton type="button" disabled={busy} onClick={() => void act("not_received")}>
-                  {busy ? tr("Sending…") : tr("Report not received")}
-                </PrimaryButton>
-                <SecondaryButton type="button" disabled={busy} onClick={() => (setReporting(false), setError(null))}>
-                  {tr("Cancel")}
-                </SecondaryButton>
-              </div>
-            </div>
-          ) : (
-            <>
-              <div className="flex flex-wrap items-center gap-3">
-                {v.status !== "VERIFIED" && (
-                  <PrimaryButton type="button" disabled={busy} onClick={() => void act("verify")}>
-                    {busy ? tr("Confirming…") : tr("Confirm payment received")}
-                  </PrimaryButton>
-                )}
-                {v.status !== "NOT_RECEIVED" && (
-                  <button type="button" onClick={() => setReporting(true)} className="text-sm text-[var(--color-ink)] underline underline-offset-4">
-                    {v.status === "VERIFIED" ? tr("Change to not received") : tr("Not received")}
-                  </button>
-                )}
-              </div>
-              {error && (
-                <div className="mt-3">
-                  <FormError>{error}</FormError>
-                </div>
-              )}
-            </>
-          )}
+          <Link href={payInHref} className={buttonClass("primary")}>
+            {tr("Confirm payment status")}
+          </Link>
         </div>
       ) : (
         may?.reason &&

@@ -3,6 +3,8 @@
 import { useMemo, useState } from "react";
 import { DateRangeFilter, FilterBar, FilterSelect, Pager, ResultCount, SearchField, StatStrip, ToneBadge, usePaged } from "@/components/admin/ui";
 import { AttachProof } from "@/components/payouts/ProofUpload";
+import { PayInConfirmation } from "@/components/payouts/PayInConfirmation";
+import type { PaymentConfirmationStatus } from "@/lib/payments/confirmation";
 import { EMPTY_RANGE, inRange, type DateRange } from "@/lib/admin/filters";
 import { EmptyState, TableFrame, Td, Th } from "@/components/ui";
 import { formatAmount } from "@/lib/currency/data";
@@ -30,9 +32,15 @@ export interface PayoutRow {
 export interface Statement {
   currency: string;
   balance: { institutionId: string; institutionName: string; applicationFees: number; tuition: number; earned: number; paidOut: number; owed: number; lastPaidOn: string | null };
-  earned: { id: string; kind: "Application fee" | "Tuition"; itemKind: "FEE" | "TUITION"; payoutId: string | null; at: string | null; bankCode: string; reference: string; student: string; amount: number }[];
+  earned: { id: string; kind: "Application fee" | "Tuition"; itemKind: "FEE" | "TUITION"; payoutId: string | null; at: string | null; bankCode: string; reference: string; student: string; amount: number; applicationInstitutionId?: string | null; confirmation?: { status: PaymentConfirmationStatus; note: string } | null }[];
   payouts: PayoutRow[];
   payoutAccounts: { id: string; type: string; label: string; provider: string; accountName: string; accountNumber: string }[];
+}
+
+/** The transaction Pay-ins was opened on, from an application review. */
+export interface PayInFocus {
+  reference: string;
+  applicationId: string;
 }
 
 export const money = (n: number) => formatAmount(n, "XAF");
@@ -44,15 +52,15 @@ const day = (iso: string | null) => (iso ? iso.slice(0, 10) : "—");
  * tuition) and every payout. Shown to Cheeta administration and to the
  * institution itself.
  */
-export function PayoutStatement({ s, onCancel, onAllocate, onProofChanged, admin = false }: { admin?: boolean; s: Statement; onCancel?: (p: PayoutRow) => void; onAllocate?: (p: PayoutRow) => void; onProofChanged?: () => void }) {
+export function PayoutStatement({ s, onCancel, onAllocate, onProofChanged, onConfirmed, focus, admin = false }: { onConfirmed?: () => void; focus?: PayInFocus; admin?: boolean; s: Statement; onCancel?: (p: PayoutRow) => void; onAllocate?: (p: PayoutRow) => void; onProofChanged?: () => void }) {
   const tr = useT();
   const pw = (adminText: string, institutionText: string, vars?: Record<string, string | number>) => tr(admin ? adminText : institutionText, vars);
   const b = s.balance;
   // Filters for the payouts table and, separately, for the payments that count towards the balance.
-  const [pq, setPq] = useState("");
+  const [pq, setPq] = useState(focus?.reference ?? "");
   const [pstatus, setPstatus] = useState("");
   const [prange, setPrange] = useState<DateRange>(EMPTY_RANGE);
-  const [eq, setEq] = useState("");
+  const [eq, setEq] = useState(focus?.reference ?? "");
   const [ekind, setEkind] = useState("");
   const [epaid, setEpaid] = useState("");
   const [erange, setErange] = useState<DateRange>(EMPTY_RANGE);
@@ -68,13 +76,13 @@ export function PayoutStatement({ s, onCancel, onAllocate, onProofChanged, admin
   const earned = useMemo(() => {
     const q = eq.trim().toLowerCase();
     return s.earned.filter((e) => {
-      if (q && !`${e.student} ${e.reference} ${e.bankCode}`.toLowerCase().includes(q)) return false;
+      if (q && !`${e.student} ${e.reference} ${e.bankCode} ${s.payouts.find((p) => p.id === e.payoutId)?.reference ?? ""}`.toLowerCase().includes(q)) return false;
       if (ekind && e.itemKind !== ekind) return false;
       if (epaid === "paid" && !e.payoutId) return false;
       if (epaid === "unpaid" && e.payoutId) return false;
       return inRange(e.at ?? "", erange);
     });
-  }, [s.earned, eq, ekind, epaid, erange]);
+  }, [s.earned, s.payouts, eq, ekind, epaid, erange]);
   const payoutPaged = usePaged(payouts, 15);
   const earnedPaged = usePaged(earned, 25);
   return (
@@ -118,7 +126,7 @@ export function PayoutStatement({ s, onCancel, onAllocate, onProofChanged, admin
             </thead>
             <tbody>
               {payoutPaged.slice.map((p) => (
-                <tr key={p.id} className="border-t border-[var(--color-line)] align-top">
+                <tr key={p.id} className={`border-t border-[var(--color-line)] align-top ${focus && p.reference === focus.reference ? "bg-[var(--color-paper)]" : ""}`}>
                   <Td>{p.paidOn}</Td>
                   <Td className={`whitespace-nowrap tabular-nums ${p.cancelled ? "text-[var(--color-ink-faint)] line-through" : ""}`}>{money(p.amount)}</Td>
                   <Td>
@@ -200,7 +208,7 @@ export function PayoutStatement({ s, onCancel, onAllocate, onProofChanged, admin
         ) : (
           <>
           <FilterBar active={!!(eq || ekind || epaid || erange.from || erange.to)} onClear={() => (setEq(""), setEkind(""), setEpaid(""), setErange(EMPTY_RANGE))}>
-            <SearchField value={eq} onChange={setEq} placeholder="Student, application or bank code" />
+            <SearchField value={eq} onChange={setEq} placeholder={admin ? "Student, application or bank code" : "Student, application, reference or Cheeta Code"} />
             <FilterSelect label="Kind" value={ekind} onChange={setEkind} options={[{ value: "FEE", label: "Application fee" }, { value: "TUITION", label: "Tuition" }]} />
             <FilterSelect label={admin ? "Payout" : "Pay-in"} value={epaid} onChange={setEpaid} options={[{ value: "paid", label: admin ? "Listed in a payout" : "Listed in a pay-in" }, { value: "unpaid", label: admin ? "Not listed in a payout" : "Not listed in a pay-in" }]} />
             <DateRangeFilter value={erange} onChange={setErange} label="Approved" />
@@ -214,14 +222,15 @@ export function PayoutStatement({ s, onCancel, onAllocate, onProofChanged, admin
                 <Th>{tr("Kind")}</Th>
                 <Th>{tr("Student")}</Th>
                 <Th>{tr("Application")}</Th>
-                <Th>{tr("Bank code")}</Th>
+                <Th>{pw("Bank code", "Cheeta Code")}</Th>
                 <Th>{tr("Paid in")}</Th>
                 <Th className="text-right">{tr("Amount")}</Th>
+                {!admin && <Th>{tr("Your confirmation")}</Th>}
               </tr>
             </thead>
             <tbody>
               {earnedPaged.slice.map((e) => (
-                <tr key={e.id} className="border-t border-[var(--color-line)]">
+                <tr key={e.id} className={`border-t border-[var(--color-line)] ${focus && e.applicationInstitutionId === focus.applicationId ? "bg-[var(--color-paper)]" : ""}`}>
                   <Td>{day(e.at)}</Td>
                   <Td>{tr(e.kind)}</Td>
                   <Td>{e.student}</Td>
@@ -229,6 +238,7 @@ export function PayoutStatement({ s, onCancel, onAllocate, onProofChanged, admin
                   <Td className="font-mono text-xs">{e.bankCode}</Td>
                   <Td className="text-xs">{e.payoutId ? <span className="font-mono">{s.payouts.find((p) => p.id === e.payoutId)?.reference ?? tr("Paid")}</span> : <span className="text-[var(--color-ink-faint)]">{pw("Not listed in a payout", "Not listed in a pay-in")}</span>}</Td>
                   <Td className="whitespace-nowrap text-right tabular-nums">{money(e.amount)}</Td>
+                  {!admin && <Td>{onConfirmed && <PayInConfirmation e={e} onDone={onConfirmed} />}</Td>}
                 </tr>
               ))}
             </tbody>
